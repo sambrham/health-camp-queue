@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Display Board &middot; Digital Queue Management System for Health Camps</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="queue.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="display.js" defer></script>
+</head>
+<body class="display-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header display-header">
+    <div class="container display-header__inner">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <path d="M16 6v20M6 16h20" />
+          </svg>
+        </div>
+        <div>
+          <h1>Digital Queue Management System for Health Camps</h1>
+          <p class="tagline">Waiting-area live token board &mdash; please proceed to your counter when called.</p>
+        </div>
+      </div>
+
+      <div class="display-header__meta">
+        <div class="display-clocks" aria-label="Board timestamps">
+          <div class="clock-chip">
+            <span class="clock-chip__label">Current time</span>
+            <time id="current-time" class="clock-chip__value">--:--:--</time>
+          </div>
+          <div class="clock-chip">
+            <span class="clock-chip__label">Last updated</span>
+            <time id="last-updated" class="clock-chip__value">--:--:--</time>
+          </div>
+        </div>
+
+        <div class="display-controls">
+          <a href="index.html" class="display-home-link">&larr; Back to Home</a>
+          <button type="button" id="text-size-toggle" class="text-size-btn" aria-pressed="false">
+            Large Text: Off
+          </button>
+          <button type="button" id="fullscreen-btn" class="text-size-btn" aria-pressed="false">
+            Full screen
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container display-main" tabindex="-1">
+    <p id="display-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+    <section aria-label="Service queue display boards">
+      <div id="display-grid" class="display-grid"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer display-footer">
+    <div class="container footer-inner">
+      <p>Digital Queue Management System for Health Camps &middot; Token numbers only are shown for patient privacy.</p>
+    </div>
+  </footer>
+</body>
+</html>

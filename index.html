@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Digital Queue Management System for Health Camps</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <path d="M16 6v20M6 16h20" />
+          </svg>
+        </div>
+        <div>
+          <h1>Digital Queue Management System for Health Camps</h1>
+          <p class="tagline">Fast, orderly patient check-in and live queue updates for community health camps.</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <button
+          type="button"
+          id="text-size-toggle"
+          class="text-size-btn"
+          aria-pressed="false"
+        >
+          Large Text: Off
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-content" tabindex="-1">
+    <section class="portals-section" aria-labelledby="portals-heading">
+      <div class="section-header">
+        <h2 id="portals-heading">Select an option to begin</h2>
+        <p class="section-subtitle">Choose your role below, or press Tab and Enter to navigate with a keyboard.</p>
+      </div>
+
+      <ul class="portal-grid">
+        <li class="portal-item">
+          <a href="token.html" class="portal-card portal-card--patient">
+            <div class="portal-card__top">
+              <span class="role-badge">Patients</span>
+              <span class="portal-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 0 0-2 2v3a2 2 0 1 1 0 4v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3a2 2 0 1 1 0-4V7a2 2 0 0 0-2-2H5Z" />
+                </svg>
+              </span>
+            </div>
+            <h3 class="portal-card__title">Get a token</h3>
+            <p class="portal-card__desc">Register your visit and receive a queue number for your consultation.</p>
+            <span class="portal-card__cta">
+              Open Patient Check-In
+              <span aria-hidden="true">&rarr;</span>
+            </span>
+          </a>
+        </li>
+
+        <li class="portal-item">
+          <a href="staff.html" class="portal-card portal-card--staff">
+            <div class="portal-card__top">
+              <span class="role-badge">Camp Staff</span>
+              <span class="portal-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+              </span>
+            </div>
+            <h3 class="portal-card__title">Staff counter</h3>
+            <p class="portal-card__desc">Call the next waiting patient, manage counters, and mark visits complete.</p>
+            <span class="portal-card__cta">
+              Open Staff Counter
+              <span aria-hidden="true">&rarr;</span>
+            </span>
+          </a>
+        </li>
+
+        <li class="portal-item">
+          <a href="display.html" class="portal-card portal-card--display">
+            <div class="portal-card__top">
+              <span class="role-badge">Waiting Area</span>
+              <span class="portal-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <path d="M8 21h8M12 17v4" />
+                </svg>
+              </span>
+            </div>
+            <h3 class="portal-card__title">Display board</h3>
+            <p class="portal-card__desc">View the large-screen queue board showing token numbers currently called.</p>
+            <span class="portal-card__cta">
+              Open Display Board
+              <span aria-hidden="true">&rarr;</span>
+            </span>
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <section class="how-it-works" aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ol class="steps-list">
+        <li class="step-card">
+          <span class="step-number" aria-hidden="true">1</span>
+          <div class="step-body">
+            <h3>Register</h3>
+            <p>Enter basic details at check-in.</p>
+          </div>
+        </li>
+        <li class="step-card">
+          <span class="step-number" aria-hidden="true">2</span>
+          <div class="step-body">
+            <h3>Get a token</h3>
+            <p>Receive your unique queue number.</p>
+          </div>
+        </li>
+        <li class="step-card">
+          <span class="step-number" aria-hidden="true">3</span>
+          <div class="step-body">
+            <h3>Wait for your number</h3>
+            <p>Watch the waiting-area board.</p>
+          </div>
+        </li>
+        <li class="step-card">
+          <span class="step-number" aria-hidden="true">4</span>
+          <div class="step-body">
+            <h3>Get called</h3>
+            <p>Go to your assigned counter.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Digital Queue Management System for Health Camps &middot; Designed for accessible, low-stress care delivery.</p>
+    </div>
+  </footer>
+</body>
+</html>
+

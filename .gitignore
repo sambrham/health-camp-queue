@@ -1,0 +1,31 @@
+# Windows OS files
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# VS Code & editors
+.vscode/
+*.code-workspace
+.idea/
+*.swp
+*.swo
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+*.tmp
+*.bak
+
+# Test output & temporary browser profiles
+tests/*_out.txt
+tests/*_err.txt
+tests/out.txt
+tests/err.txt
+hcq_chrome_*/
+*.png.tmp
+

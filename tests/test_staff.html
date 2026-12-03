@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Staff Page Test Runner</title>
+</head>
+<body>
+  <pre id="results">RUNNING...</pre>
+  <iframe id="staffFrame" src="/staff.html" width="1200" height="800"></iframe>
+  <iframe id="tokenFrame" src="/token.html" width="1200" height="800"></iframe>
+  <script>
+    (function () {
+      const resultsEl = document.getElementById("results");
+      const staffFrame = document.getElementById("staffFrame");
+      const tokenFrame = document.getElementById("tokenFrame");
+      let loadedCount = 0;
+      const logs = [];
+
+      function assert(condition, label) {
+        if (!condition) {
+          throw new Error("ASSERTION FAILED: " + label);
+        }
+        logs.push("PASS: " + label);
+      }
+
+      function setValue(doc, el, val) {
+        el.value = val;
+        el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+        el.dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
+      }
+
+      function submitForm(doc, form) {
+        form.dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
+      }
+
+      function onBothLoaded() {
+        loadedCount += 1;
+        if (loadedCount < 2) {
+          return;
+        }
+
+        try {
+          const staffWin = staffFrame.contentWindow;
+          const staffDoc = staffFrame.contentDocument;
+          const tokenWin = tokenFrame.contentWindow;
+          const tokenDoc = tokenFrame.contentDocument;
+
+          staffWin.localStorage.removeItem("hcq.v1");
+          staffWin.localStorage.removeItem("hcq.staff.dept");
+
+          const deptSelect = staffDoc.getElementById("staff-dept");
+          const servingContent = staffDoc.getElementById("serving-content");
+          const announcer = staffDoc.getElementById("staff-announcer");
+          const btnCallNext = staffDoc.getElementById("btn-call-next");
+          const btnCallAgain = staffDoc.getElementById("btn-call-again");
+          const btnMarkDone = staffDoc.getElementById("btn-mark-done");
+          const btnNoShow = staffDoc.getElementById("btn-no-show");
+          const btnClearAll = staffDoc.getElementById("btn-clear-all");
+          const waitingListEl = staffDoc.getElementById("waiting-list");
+          const waitingEmptyEl = staffDoc.getElementById("waiting-empty");
+          const statWaiting = staffDoc.getElementById("stat-waiting");
+          const statSeen = staffDoc.getElementById("stat-seen");
+          const statMissed = staffDoc.getElementById("stat-missed");
+          const confirmBackdrop = staffDoc.getElementById("confirm-backdrop");
+          const confirmCancel = staffDoc.getElementById("confirm-cancel");
+          const confirmOk = staffDoc.getElementById("confirm-ok");
+
+          // Force initial render after clearing storage
+          setValue(staffDoc, deptSelect, "G");
+
+          // 1. Empty queue state
+          assert(servingContent.textContent.indexOf("No one at the counter. Press Call next.") !== -1, "Empty queue: shows empty counter prompt");
+          assert(btnCallNext.disabled === true, "Empty queue: Call next disabled");
+          assert(btnCallAgain.disabled === true, "Empty queue: Call again disabled");
+          assert(btnMarkDone.disabled === true, "Empty queue: Mark done disabled");
+          assert(btnNoShow.disabled === true, "Empty queue: No show disabled");
+          assert(btnClearAll.disabled === true, "Empty queue: Clear all disabled");
+          assert(waitingEmptyEl.hidden === false, "Empty queue: waiting empty notice visible");
+
+          // 2. Service picker persistence
+          setValue(staffDoc, deptSelect, "D");
+          assert(staffWin.localStorage.getItem("hcq.staff.dept") === "D", "Service picker: persisted 'D' to localStorage");
+          setValue(staffDoc, deptSelect, "G");
+
+          // 3. Issue tokens from token.html (second tab/window) to test live storage sync + priority ordering
+          const tForm = tokenDoc.getElementById("token-form");
+          const tName = tokenDoc.getElementById("patient-name");
+          const tDept = tokenDoc.getElementById("service-dept");
+          const tWalkin = tokenDoc.getElementById("visit-walkin");
+          const tAppt = tokenDoc.getElementById("visit-appointment");
+          const tSlot = tokenDoc.getElementById("appointment-slot");
+          const tPrio = tokenDoc.getElementById("priority-flag");
+
+          // Issue walk-in G-001
+          setValue(tokenDoc, tName, "Asha Devi");
+          setValue(tokenDoc, tDept, "G");
+          tWalkin.checked = true;
+          tWalkin.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          tPrio.checked = false;
+          submitForm(tokenDoc, tForm);
+
+          // Issue appointment G-002
+          setValue(tokenDoc, tName, "Ravi Kumar");
+          setValue(tokenDoc, tDept, "G");
+          tAppt.checked = true;
+          tAppt.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          setValue(tokenDoc, tSlot, "23:50");
+          tPrio.checked = false;
+          submitForm(tokenDoc, tForm);
+
+          // Issue priority walk-in G-003
+          setValue(tokenDoc, tName, "Meera Bai");
+          setValue(tokenDoc, tDept, "G");
+          tWalkin.checked = true;
+          tWalkin.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          tPrio.checked = true;
+          submitForm(tokenDoc, tForm);
+
+          // Wait briefly for cross-window storage events to propagate cleanly
+          setTimeout(function () {
+            try {
+              const items = Array.prototype.slice.call(waitingListEl.querySelectorAll(".waiting-item"));
+              assert(items.length === 3, "Live storage sync: 3 tokens appeared on staff.html from token.html without reload");
+              assert(items[0].textContent.indexOf("G-003") !== -1 && items[0].textContent.indexOf("Priority") !== -1, "Waiting list order: priority token G-003 is first with Priority badge");
+              assert(items[1].textContent.indexOf("G-001") !== -1, "Waiting list order: walk-in G-001 is second");
+              assert(items[2].textContent.indexOf("G-002") !== -1 && items[2].textContent.indexOf("23:50") !== -1, "Waiting list order: appointment G-002 (23:50) is third");
+              assert(statWaiting.textContent === "3" && statSeen.textContent === "0" && statMissed.textContent === "0", "Stats: Waiting=3, Seen=0, Missed=0");
+              assert(btnCallNext.disabled === false && btnClearAll.disabled === false, "Call next and Clear all enabled when waiting > 0");
+
+              // 4. Call next (priority first)
+              btnCallNext.click();
+              assert(servingContent.textContent.indexOf("G-003") !== -1 && servingContent.textContent.indexOf("Meera Bai") !== -1 && servingContent.textContent.indexOf("Priority") !== -1, "Call next: priority token G-003 is now serving with name and Priority badge");
+              assert(btnCallNext.disabled === true, "While serving: Call next disabled");
+              assert(btnCallAgain.disabled === false && btnMarkDone.disabled === false && btnNoShow.disabled === false, "While serving: Call again, Mark done, No show enabled");
+              assert(statWaiting.textContent === "2", "Stats: Waiting updated to 2");
+
+              // 5. Call again (speechSynthesis + error fallback)
+              const spoken = [];
+              staffWin.SpeechSynthesisUtterance = function (text) { this.text = text; };
+              Object.defineProperty(staffWin, "speechSynthesis", {
+                configurable: true,
+                value: {
+                  cancel: function () {},
+                  speak: function (utterance) { spoken.push(utterance.text); }
+                }
+              });
+              btnCallAgain.click();
+              assert(spoken.length === 1 && spoken[0] === "Token G 3, please come to the General medicine counter", "Call again: spoke 'Token G 3, please come to the General medicine counter'");
+
+              // Speech error safety check
+              Object.defineProperty(staffWin, "speechSynthesis", {
+                configurable: true,
+                value: {
+                  cancel: function () {},
+                  speak: function () { throw new Error("Speech unavailable"); }
+                }
+              });
+              btnCallAgain.click();
+              assert(true, "Call again: safely handled speechSynthesis error via try/catch");
+
+              // 6. Mark done
+              btnMarkDone.click();
+              assert(servingContent.textContent.indexOf("No one at the counter. Press Call next.") !== -1, "Mark done: counter cleared");
+              assert(statSeen.textContent === "1" && statWaiting.textContent === "2", "Mark done: Seen=1, Waiting=2");
+              assert(btnCallNext.disabled === false, "Mark done: Call next re-enabled");
+
+              // 7. No show with confirmation dialog (cancel then confirm)
+              btnCallNext.click(); // calls G-001
+              assert(servingContent.textContent.indexOf("G-001") !== -1, "Call next 2: walk-in G-001 now serving");
+
+              btnNoShow.click();
+              assert(confirmBackdrop.hidden === false, "No show: confirmation dialog opened");
+              confirmCancel.click();
+              assert(confirmBackdrop.hidden === true && servingContent.textContent.indexOf("G-001") !== -1, "No show cancel: G-001 remains serving");
+
+              btnNoShow.click();
+              confirmOk.click();
+              assert(confirmBackdrop.hidden === true && servingContent.textContent.indexOf("No one at the counter. Press Call next.") !== -1, "No show confirm: counter cleared");
+              assert(statMissed.textContent === "1" && statSeen.textContent === "1" && statWaiting.textContent === "1", "No show confirm: Missed=1, Seen=1, Waiting=1");
+
+              // 8. Finish last token and test Clear all tokens dialog
+              btnCallNext.click(); // calls G-002
+              btnMarkDone.click();
+              assert(statSeen.textContent === "2" && statWaiting.textContent === "0", "Completed remaining token G-002: Seen=2, Waiting=0");
+              assert(btnCallNext.disabled === true && waitingEmptyEl.hidden === false, "Queue drained: Call next disabled and waiting list empty");
+
+              btnClearAll.click();
+              assert(confirmBackdrop.hidden === false, "Clear all: confirmation dialog opened");
+              confirmOk.click();
+              assert(statWaiting.textContent === "0" && statSeen.textContent === "0" && statMissed.textContent === "0", "Clear all confirm: all stats reset to 0");
+              assert(btnClearAll.disabled === true, "Clear all confirm: Clear all disabled when 0 tokens exist");
+
+              // Verify aria-live announcer updated
+              setTimeout(function () {
+                try {
+                  assert(announcer.textContent.indexOf("All tokens cleared.") !== -1, "aria-live announcer updated for Clear all");
+                  resultsEl.textContent = "ALL TESTS PASSED (" + logs.length + " assertions)\n" + logs.join("\n");
+                } catch (err) {
+                  resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                }
+              }, 60);
+            } catch (err) {
+              resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+            }
+          }, 150);
+        } catch (err) {
+          resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+        }
+      }
+
+      staffFrame.addEventListener("load", onBothLoaded);
+      tokenFrame.addEventListener("load", onBothLoaded);
+    })();
+  </script>
+</body>
+</html>

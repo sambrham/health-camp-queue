@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Get a Token &middot; Digital Queue Management System for Health Camps</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="queue.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="token.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <path d="M16 6v20M6 16h20" />
+          </svg>
+        </div>
+        <div>
+          <h1>Digital Queue Management System for Health Camps</h1>
+          <p class="tagline">Patient check-in, token generation, and live status lookup.</p>
+        </div>
+      </div>
+      <div class="header-controls">
+        <button type="button" id="text-size-toggle" class="text-size-btn" aria-pressed="false">
+          Large Text: Off
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-content" tabindex="-1">
+    <div class="page-top-bar no-print">
+      <a href="index.html" class="back-link">&larr; Back to Home</a>
+      <span class="role-badge role-badge--patient">Patients</span>
+    </div>
+
+    <div class="token-layout">
+      <section class="panel-card no-print" aria-labelledby="issue-heading">
+        <h2 id="issue-heading">Get a token</h2>
+        <p class="panel-intro">Fill in your visit details to receive a queue token. Fields marked with <span class="required-mark" aria-hidden="true">*</span> are required.</p>
+
+        <form id="token-form" novalidate>
+          <div class="form-field">
+            <label for="patient-name">
+              Patient name <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <input
+              type="text"
+              id="patient-name"
+              name="name"
+              required
+              autocomplete="name"
+              aria-describedby="patient-name-error"
+            />
+            <p id="patient-name-error" class="field-error" role="alert"></p>
+          </div>
+
+          <div class="form-field">
+            <label for="patient-phone">
+              Phone number <span class="optional-note">(optional)</span>
+            </label>
+            <input
+              type="tel"
+              id="patient-phone"
+              name="phone"
+              autocomplete="tel"
+              placeholder="e.g. 9876543210"
+              aria-describedby="patient-phone-error"
+            />
+            <p id="patient-phone-error" class="field-error" role="alert"></p>
+          </div>
+
+          <div class="form-field">
+            <label for="service-dept">
+              Service <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <select
+              id="service-dept"
+              name="dept"
+              required
+              aria-describedby="service-dept-error"
+            >
+              <option value="">Select a service</option>
+              <option value="G">G &mdash; General medicine (8 min avg)</option>
+              <option value="E">E &mdash; Eye check (6 min avg)</option>
+              <option value="D">D &mdash; Dental (10 min avg)</option>
+              <option value="P">P &mdash; Child health (7 min avg)</option>
+            </select>
+            <p id="service-dept-error" class="field-error" role="alert"></p>
+          </div>
+
+          <fieldset class="form-fieldset">
+            <legend>Visit type</legend>
+            <div class="radio-group">
+              <label class="choice-pill" for="visit-walkin">
+                <input
+                  type="radio"
+                  id="visit-walkin"
+                  name="type"
+                  value="walk-in"
+                  checked
+                />
+                <span>Walk-in</span>
+              </label>
+              <label class="choice-pill" for="visit-appointment">
+                <input
+                  type="radio"
+                  id="visit-appointment"
+                  name="type"
+                  value="appointment"
+                />
+                <span>Appointment</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="form-field" id="appointment-time-group" hidden>
+            <label for="appointment-slot">
+              Appointment time <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <input
+              type="time"
+              id="appointment-slot"
+              name="slot"
+              aria-describedby="appointment-slot-error"
+            />
+            <p id="appointment-slot-error" class="field-error" role="alert"></p>
+          </div>
+
+          <div class="form-field">
+            <label class="checkbox-field" for="priority-flag">
+              <input type="checkbox" id="priority-flag" name="priority" />
+              <span>Senior citizen, pregnant, or needs urgent care</span>
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn--primary">Get Token</button>
+        </form>
+      </section>
+
+      <div class="token-side-column">
+        <section class="panel-card no-print" aria-labelledby="lookup-heading">
+          <h2 id="lookup-heading">Check my token</h2>
+          <p class="panel-intro">Enter your token code (for example <strong>G-004</strong>, <strong>g4</strong>, or <strong>G 4</strong>).</p>
+
+          <form id="lookup-form" novalidate>
+            <div class="form-field">
+              <label for="lookup-code">Token code</label>
+              <div class="lookup-row">
+                <input
+                  type="text"
+                  id="lookup-code"
+                  name="code"
+                  placeholder="e.g. G-004 or g4"
+                  autocomplete="off"
+                  aria-describedby="lookup-code-error"
+                />
+                <button type="submit" class="btn btn--secondary">Check Token</button>
+              </div>
+              <p id="lookup-code-error" class="field-error" role="alert"></p>
+            </div>
+          </form>
+        </section>
+
+        <section
+          id="ticket-section"
+          class="panel-card ticket-panel"
+          aria-labelledby="ticket-heading"
+          aria-live="polite"
+          hidden
+        >
+          <h2 id="ticket-heading" class="sr-only" tabindex="-1">Your Queue Ticket</h2>
+
+          <article id="ticket-card" class="ticket-card">
+            <div class="ticket-card__header">
+              <div>
+                <p class="ticket-card__eyebrow">Health Camp Queue Token</p>
+                <p class="ticket-card__service" id="ticket-service"></p>
+              </div>
+              <span class="status-badge" id="ticket-status"></span>
+            </div>
+
+            <p class="ticket-card__code" id="ticket-code"></p>
+
+            <dl class="ticket-details">
+              <div class="ticket-details__row">
+                <dt>Patient name</dt>
+                <dd id="ticket-name"></dd>
+              </div>
+              <div class="ticket-details__row">
+                <dt>Visit type</dt>
+                <dd id="ticket-visit-type"></dd>
+              </div>
+              <div class="ticket-details__row">
+                <dt>Position in line</dt>
+                <dd id="ticket-position"></dd>
+              </div>
+              <div class="ticket-details__row">
+                <dt>Estimated wait</dt>
+                <dd id="ticket-wait"></dd>
+              </div>
+            </dl>
+          </article>
+
+          <div class="ticket-actions no-print">
+            <button type="button" id="print-ticket-btn" class="btn btn--secondary">
+              Print ticket
+            </button>
+          </div>
+        </section>
+
+        <div class="live-status no-print" id="queue-live-status" aria-live="polite"></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer no-print">
+    <div class="container footer-inner">
+      <p>Digital Queue Management System for Health Camps</p>
+    </div>
+  </footer>
+</body>
+</html>

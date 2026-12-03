@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Display Page Test Runner</title>
+</head>
+<body>
+  <pre id="results">RUNNING...</pre>
+  <iframe id="displayFrame" src="/display.html" width="1280" height="900"></iframe>
+  <iframe id="staffFrame" src="/staff.html" width="1200" height="800"></iframe>
+  <script>
+    (function () {
+      const resultsEl = document.getElementById("results");
+      const displayFrame = document.getElementById("displayFrame");
+      const staffFrame = document.getElementById("staffFrame");
+      let loaded = 0;
+      const logs = [];
+
+      function assert(condition, label) {
+        if (!condition) {
+          throw new Error("ASSERTION FAILED: " + label);
+        }
+        logs.push("PASS: " + label);
+      }
+
+      function onBothLoaded() {
+        loaded += 1;
+        if (loaded < 2) {
+          return;
+        }
+
+        try {
+          const displayWin = displayFrame.contentWindow;
+          const displayDoc = displayFrame.contentDocument;
+          const staffWin = staffFrame.contentWindow;
+          const staffDoc = staffFrame.contentDocument;
+          const queue = staffWin.HCQueue;
+
+          // Clear storage and trigger storage sync on display
+          staffWin.localStorage.removeItem("hcq.v1");
+          displayWin.dispatchEvent(new displayWin.StorageEvent("storage", { key: "hcq.v1" }));
+
+          const currentTime = displayDoc.getElementById("current-time");
+          const lastUpdated = displayDoc.getElementById("last-updated");
+          const announcer = displayDoc.getElementById("display-announcer");
+          const fullscreenBtn = displayDoc.getElementById("fullscreen-btn");
+
+          // 1. Empty board
+          const depts = ["G", "E", "D", "P"];
+          depts.forEach(function (d) {
+            const card = displayDoc.querySelector('.display-card[data-dept="' + d + '"]');
+            assert(Boolean(card), "Empty board: card rendered for " + d);
+            const servingText = card.querySelector(".display-card__serving").textContent;
+            const waitingText = card.querySelector(".display-card__waiting-count").textContent;
+            const nextText = card.querySelector(".display-next-list").textContent;
+            assert(servingText === "Counter is free", "Empty board (" + d + "): shows 'Counter is free'");
+            assert(waitingText === "0 waiting", "Empty board (" + d + "): shows '0 waiting'");
+            assert(nextText.indexOf("None waiting") !== -1, "Empty board (" + d + "): shows 'None waiting'");
+          });
+          assert(currentTime.textContent !== "--:--:--" && lastUpdated.textContent !== "--:--:--", "Header: current time and last updated populated");
+          assert(fullscreenBtn && fullscreenBtn.textContent.trim() === "Full screen", "Header: Full screen button present");
+
+          // 2. Issue tokens with distinct patient names/phones & call from staff.html
+          const sensitiveNames = [
+            "SecretWalkinOne",
+            "SecretApptTwo",
+            "SecretPriorityThree",
+            "SecretWalkinFour",
+            "SecretPriorityFive"
+          ];
+          const sensitivePhones = ["9998887771", "9998887772", "9998887773", "9998887774", "9998887775"];
+
+          queue.issueToken({ name: sensitiveNames[0], phone: sensitivePhones[0], dept: "G", type: "walk-in", priority: false }); // G-001
+          queue.issueToken({ name: sensitiveNames[1], phone: sensitivePhones[1], dept: "G", type: "appointment", slot: "23:50", priority: false }); // G-002
+          queue.issueToken({ name: sensitiveNames[2], phone: sensitivePhones[2], dept: "G", type: "walk-in", priority: true }); // G-003 (priority)
+          queue.issueToken({ name: sensitiveNames[3], phone: sensitivePhones[3], dept: "G", type: "walk-in", priority: false }); // G-004
+
+          // Call next via staff.html button (G-003 priority should be called!)
+          const staffBtnCallNext = staffDoc.getElementById("btn-call-next");
+          const staffBtnMarkDone = staffDoc.getElementById("btn-mark-done");
+
+          setTimeout(function () {
+            try {
+              staffBtnCallNext.click();
+
+              // Issue another priority token (G-005) after G-003 is called so Next Up tests priority first!
+              queue.issueToken({ name: sensitiveNames[4], phone: sensitivePhones[4], dept: "G", type: "walk-in", priority: true }); // G-005
+
+              setTimeout(function () {
+                try {
+                  const gCard = displayDoc.querySelector('.display-card[data-dept="G"]');
+                  const gServing = gCard.querySelector(".display-card__serving").textContent;
+                  const gNextPills = Array.prototype.slice.call(gCard.querySelectorAll(".display-next-pill")).map(function (el) {
+                    return el.textContent;
+                  });
+                  const gWaiting = gCard.querySelector(".display-card__waiting-count").textContent;
+
+                  assert(gServing === "G-003", "Staff Call next -> display.html updated without reload to G-003");
+                  assert(gCard.classList.contains("display-card--pulse"), "Newly called token triggers display-card--pulse highlight");
+                  assert(announcer.textContent.indexOf("Now serving G-003 at General medicine.") !== -1, "aria-live announcer announced G-003");
+
+                  // 3. Next-up order with a priority token (limit 3): G-005 (priority), G-001 (walk-in), G-004 (walk-in)
+                  assert(gNextPills.length === 3, "Next up: shows at most 3 tokens (found " + gNextPills.length + ")");
+                  assert(
+                    gNextPills[0] === "G-005" && gNextPills[1] === "G-001" && gNextPills[2] === "G-004",
+                    "Next up order: priority G-005 first, then G-001, G-004 (got " + gNextPills.join(", ") + ")"
+                  );
+                  assert(gWaiting === "4 waiting", "Waiting count: shows '4 waiting'");
+
+                  // 4. Privacy check: no patient names or phone numbers anywhere on display.html
+                  const boardText = displayDoc.body.textContent;
+                  const boardHtml = displayDoc.body.innerHTML;
+                  sensitiveNames.forEach(function (nm) {
+                    assert(boardText.indexOf(nm) === -1 && boardHtml.indexOf(nm) === -1, "Privacy: patient name '" + nm + "' absent from display.html");
+                  });
+                  sensitivePhones.forEach(function (ph) {
+                    assert(boardText.indexOf(ph) === -1 && boardHtml.indexOf(ph) === -1, "Privacy: phone '" + ph + "' absent from display.html");
+                  });
+
+                  // 5. Mark done from staff.html returns service to free
+                  staffBtnMarkDone.click();
+
+                  setTimeout(function () {
+                    try {
+                      const gServingAfterDone = gCard.querySelector(".display-card__serving").textContent;
+                      assert(gServingAfterDone === "Counter is free", "After Mark done on staff.html: G card returns to 'Counter is free'");
+
+                      // 6. Zero horizontal overflow at desktop (1280px) and mobile (375px)
+                      assert(displayDoc.documentElement.scrollWidth <= displayDoc.documentElement.clientWidth, "Layout (1280px): no horizontal overflow");
+                      displayFrame.width = "375";
+                      void displayDoc.documentElement.offsetWidth;
+                      assert(displayDoc.documentElement.scrollWidth <= displayDoc.documentElement.clientWidth, "Layout (375px): no horizontal overflow");
+
+                      resultsEl.textContent = "ALL TESTS PASSED (" + logs.length + " assertions)\n" + logs.join("\n");
+                    } catch (err) {
+                      resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                    }
+                  }, 150);
+                } catch (err) {
+                  resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                }
+              }, 180);
+            } catch (err) {
+              resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+            }
+          }, 120);
+        } catch (err) {
+          resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+        }
+      }
+
+      displayFrame.addEventListener("load", onBothLoaded);
+      staffFrame.addEventListener("load", onBothLoaded);
+    })();
+  </script>
+</body>
+</html>

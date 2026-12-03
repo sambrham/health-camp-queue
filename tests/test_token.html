@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Token Page Test Runner</title>
+</head>
+<body>
+  <pre id="results">RUNNING...</pre>
+  <iframe id="frame" src="/token.html" width="1200" height="900"></iframe>
+  <script>
+    (function () {
+      const resultsEl = document.getElementById("results");
+      const frame = document.getElementById("frame");
+      const logs = [];
+
+      function assert(condition, label) {
+        if (!condition) {
+          throw new Error("ASSERTION FAILED: " + label);
+        }
+        logs.push("PASS: " + label);
+      }
+
+      function submitForm(doc, form) {
+        const event = new doc.defaultView.Event("submit", { bubbles: true, cancelable: true });
+        form.dispatchEvent(event);
+      }
+
+      function setValue(doc, el, val) {
+        el.value = val;
+        el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+        el.dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
+      }
+
+      frame.addEventListener("load", function () {
+        try {
+          const win = frame.contentWindow;
+          const doc = frame.contentDocument;
+          const queue = win.HCQueue;
+
+          win.localStorage.removeItem("hcq.v1");
+
+          const tokenForm = doc.getElementById("token-form");
+          const nameInput = doc.getElementById("patient-name");
+          const phoneInput = doc.getElementById("patient-phone");
+          const deptSelect = doc.getElementById("service-dept");
+          const walkinRadio = doc.getElementById("visit-walkin");
+          const apptRadio = doc.getElementById("visit-appointment");
+          const apptGroup = doc.getElementById("appointment-time-group");
+          const slotInput = doc.getElementById("appointment-slot");
+          const priorityBox = doc.getElementById("priority-flag");
+
+          const nameErr = doc.getElementById("patient-name-error");
+          const deptErr = doc.getElementById("service-dept-error");
+          const slotErr = doc.getElementById("appointment-slot-error");
+
+          const lookupForm = doc.getElementById("lookup-form");
+          const lookupInput = doc.getElementById("lookup-code");
+          const lookupErr = doc.getElementById("lookup-code-error");
+
+          const ticketSection = doc.getElementById("ticket-section");
+          const ticketCode = doc.getElementById("ticket-code");
+          const ticketName = doc.getElementById("ticket-name");
+          const ticketService = doc.getElementById("ticket-service");
+          const ticketVisit = doc.getElementById("ticket-visit-type");
+          const ticketStatus = doc.getElementById("ticket-status");
+          const ticketPosition = doc.getElementById("ticket-position");
+          const ticketWait = doc.getElementById("ticket-wait");
+
+          // 1. Empty submit validation
+          submitForm(doc, tokenForm);
+          assert(nameErr.textContent.length > 0 && nameInput.getAttribute("aria-invalid") === "true", "Validation: empty patient name triggers role=alert error");
+          assert(deptErr.textContent.length > 0 && deptSelect.getAttribute("aria-invalid") === "true", "Validation: empty service triggers role=alert error");
+          assert(apptGroup.hidden === true, "Walk-in hides appointment time field");
+
+          // 2. Walk-in case
+          setValue(doc, nameInput, "Asha Devi");
+          setValue(doc, phoneInput, "9876543210");
+          setValue(doc, deptSelect, "G");
+          walkinRadio.checked = true;
+          walkinRadio.dispatchEvent(new win.Event("change", { bubbles: true }));
+          priorityBox.checked = false;
+          submitForm(doc, tokenForm);
+
+          assert(!ticketSection.hidden, "Walk-in: ticket card shown");
+          assert(ticketCode.textContent === "G-001", "Walk-in: token code G-001");
+          assert(ticketName.textContent === "Asha Devi", "Walk-in: patient name Asha Devi");
+          assert(ticketService.textContent === "General medicine (G)", "Walk-in: service name shown");
+          assert(ticketVisit.textContent === "Walk-in", "Walk-in: visit type shown");
+          assert(ticketStatus.textContent === "Waiting", "Walk-in: status is Waiting");
+          assert(ticketPosition.textContent === "#1 of 1 waiting", "Walk-in: position #1 of 1 waiting");
+          assert(ticketWait.textContent === "0 min (next up)", "Walk-in: wait 0 min (next up)");
+
+          // 3. Appointment case (first missing slot error, then valid slot)
+          setValue(doc, nameInput, "Ravi Kumar");
+          setValue(doc, deptSelect, "G");
+          apptRadio.checked = true;
+          apptRadio.dispatchEvent(new win.Event("change", { bubbles: true }));
+          assert(apptGroup.hidden === false && slotInput.required === true, "Appointment: time field revealed and required");
+          submitForm(doc, tokenForm);
+          assert(slotErr.textContent.length > 0 && slotInput.getAttribute("aria-invalid") === "true", "Appointment: missing time triggers role=alert error");
+
+          setValue(doc, slotInput, "23:50");
+          submitForm(doc, tokenForm);
+          assert(ticketCode.textContent === "G-002", "Appointment: token code G-002");
+          assert(ticketVisit.textContent === "Appointment (23:50)", "Appointment: visit type includes slot");
+          assert(ticketPosition.textContent === "#2 of 2 waiting", "Appointment: position #2 of 2 waiting");
+          assert(ticketWait.textContent === "8 min", "Appointment: estimated wait 8 min");
+
+          // 4. Priority case
+          setValue(doc, nameInput, "Meera Bai");
+          setValue(doc, deptSelect, "G");
+          walkinRadio.checked = true;
+          walkinRadio.dispatchEvent(new win.Event("change", { bubbles: true }));
+          priorityBox.checked = true;
+          submitForm(doc, tokenForm);
+
+          assert(ticketCode.textContent === "G-003", "Priority: token code G-003");
+          assert(ticketVisit.textContent === "Walk-in · Priority", "Priority: visit type includes Priority");
+          assert(ticketPosition.textContent === "#1 of 3 waiting", "Priority: placed ahead of walk-in & appointment (#1 of 3 waiting)");
+          assert(ticketWait.textContent === "0 min (next up)", "Priority: estimated wait 0 min (next up)");
+
+          // 5. Flexible lookup + live status updates via HCQueue.subscribe
+          setValue(doc, lookupInput, "g 2");
+          submitForm(doc, lookupForm);
+          assert(lookupErr.textContent === "", "Lookup 'g 2': accepted without error");
+          assert(ticketCode.textContent === "G-002" && ticketWait.textContent === "16 min", "Lookup 'g 2': shows G-002 with updated 16 min wait behind priority + walk-in");
+
+          setValue(doc, lookupInput, "g3");
+          submitForm(doc, lookupForm);
+          assert(ticketCode.textContent === "G-003", "Lookup 'g3': normalized to G-003");
+
+          queue.callNext("G");
+          assert(ticketStatus.textContent === "Your turn" && ticketPosition.textContent === "Now at counter", "Subscribe live update: G-003 transitions to Your turn");
+
+          queue.markDone("G");
+          assert(ticketStatus.textContent === "Done", "Subscribe live update: G-003 transitions to Done");
+
+          queue.callNext("G"); // calls G-001
+          queue.markNoShow("G");
+          setValue(doc, lookupInput, "G 1");
+          submitForm(doc, lookupForm);
+          assert(ticketCode.textContent === "G-001" && ticketStatus.textContent === "Missed", "Lookup 'G 1': shows Missed status after markNoShow");
+
+          // 6. Invalid token codes
+          setValue(doc, lookupInput, "");
+          submitForm(doc, lookupForm);
+          assert(lookupErr.textContent.length > 0 && lookupInput.getAttribute("aria-invalid") === "true", "Invalid code (empty): shows role=alert error");
+
+          setValue(doc, lookupInput, "X-999");
+          submitForm(doc, lookupForm);
+          assert(lookupErr.textContent.indexOf("Invalid token format") !== -1, "Invalid code ('X-999'): shows format error");
+
+          setValue(doc, lookupInput, "g4");
+          submitForm(doc, lookupForm);
+          assert(lookupErr.textContent.indexOf("No token found for G-004") !== -1, "Invalid code ('g4' unissued): shows not-found error for G-004");
+
+          resultsEl.textContent = "ALL TESTS PASSED (" + logs.length + " assertions)\n" + logs.join("\n");
+        } catch (err) {
+          resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

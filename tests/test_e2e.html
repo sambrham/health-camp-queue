@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>End-to-End Integration, Keyboard, and Contrast Tests</title>
+</head>
+<body>
+  <pre id="results">RUNNING...</pre>
+  <iframe id="homeFrame" src="/index.html" width="1280" height="800"></iframe>
+  <iframe id="tokenFrame" src="/token.html" width="1280" height="800"></iframe>
+  <iframe id="staffFrame" src="/staff.html" width="1280" height="800"></iframe>
+  <iframe id="displayFrame" src="/display.html" width="1280" height="800"></iframe>
+  <script>
+    (function () {
+      const resultsEl = document.getElementById("results");
+      const homeFrame = document.getElementById("homeFrame");
+      const tokenFrame = document.getElementById("tokenFrame");
+      const staffFrame = document.getElementById("staffFrame");
+      const displayFrame = document.getElementById("displayFrame");
+      let loaded = 0;
+      const logs = [];
+
+      function assert(condition, label) {
+        if (!condition) {
+          throw new Error("ASSERTION FAILED: " + label);
+        }
+        logs.push("PASS: " + label);
+      }
+
+      function setValue(doc, el, val) {
+        el.value = val;
+        el.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+        el.dispatchEvent(new doc.defaultView.Event("change", { bubbles: true }));
+      }
+
+      function submitForm(doc, form) {
+        form.dispatchEvent(new doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
+      }
+
+      function parseRgba(str) {
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(str);
+        if (!m) return null;
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+      }
+
+      function luminance(c) {
+        const srgb = [c.r, c.g, c.b].map(function (v) {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
+      }
+
+      function contrastRatio(fg, bg) {
+        const l1 = luminance(fg);
+        const l2 = luminance(bg);
+        const hi = Math.max(l1, l2);
+        const lo = Math.min(l1, l2);
+        return (hi + 0.05) / (lo + 0.05);
+      }
+
+      function getEffectiveBg(win, el) {
+        let cur = el;
+        while (cur) {
+          const bg = parseRgba(win.getComputedStyle(cur).backgroundColor);
+          if (bg && bg.a > 0.8) {
+            return bg;
+          }
+          cur = cur.parentElement;
+        }
+        return { r: 255, g: 255, b: 255, a: 1 };
+      }
+
+      function checkElementContrast(win, selector, label) {
+        const el = win.document.querySelector(selector);
+        if (!el) return;
+        const style = win.getComputedStyle(el);
+        const fg = parseRgba(style.color);
+        const bg = getEffectiveBg(win, el);
+        const ratio = contrastRatio(fg, bg);
+        const fontSize = parseFloat(style.fontSize);
+        const isBold = parseInt(style.fontWeight, 10) >= 700;
+        const isLarge = fontSize >= 24 || (isBold && fontSize >= 18.66);
+        const minReq = isLarge ? 3.0 : 4.5;
+        assert(ratio >= minReq, label + " contrast " + ratio.toFixed(2) + ":1 >= " + minReq + ":1");
+      }
+
+      function checkKeyboardBasics(win, pageName) {
+        const doc = win.document;
+        const skip = doc.querySelector('a.skip-link[href="#main-content"]');
+        const main = doc.getElementById("main-content");
+        assert(Boolean(skip) && Boolean(main), pageName + " keyboard: skip link and #main-content present");
+        assert(main.getAttribute("tabindex") === "-1", pageName + " keyboard: #main-content focusable via skip link");
+
+        const focusables = Array.prototype.slice.call(
+          doc.querySelectorAll('a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled])')
+        ).filter(function (el) {
+          return !el.closest("[hidden]");
+        });
+        assert(focusables.length >= 2, pageName + " keyboard: " + focusables.length + " focusable controls reachable");
+
+        focusables.forEach(function (el) {
+          assert(el.tabIndex >= 0, pageName + " keyboard: control " + (el.id || el.tagName) + " has tabIndex >= 0");
+        });
+      }
+
+      function onAllLoaded() {
+        loaded += 1;
+        if (loaded < 4) {
+          return;
+        }
+
+        try {
+          const homeWin = homeFrame.contentWindow;
+          const homeDoc = homeFrame.contentDocument;
+          const tokenWin = tokenFrame.contentWindow;
+          const tokenDoc = tokenFrame.contentDocument;
+          const staffWin = staffFrame.contentWindow;
+          const staffDoc = staffFrame.contentDocument;
+          const displayWin = displayFrame.contentWindow;
+          const displayDoc = displayFrame.contentDocument;
+
+          homeWin.localStorage.removeItem("hcq.v1");
+          homeWin.localStorage.removeItem("hcq.staff.dept");
+          homeWin.localStorage.removeItem("hqms-large-text");
+
+          // Force clean state on subpages
+          staffWin.dispatchEvent(new staffWin.StorageEvent("storage", { key: "hcq.v1" }));
+          displayWin.dispatchEvent(new displayWin.StorageEvent("storage", { key: "hcq.v1" }));
+
+          // A. Header/Nav/Footer consistency across all 4 pages
+          [
+            { win: homeWin, name: "index.html" },
+            { win: tokenWin, name: "token.html" },
+            { win: staffWin, name: "staff.html" },
+            { win: displayWin, name: "display.html" }
+          ].forEach(function (p) {
+            const h1 = p.win.document.querySelector("header.site-header h1");
+            const footer = p.win.document.querySelector("footer.site-footer");
+            const toggle = p.win.document.getElementById("text-size-toggle");
+            assert(h1 && h1.textContent.trim() === "Digital Queue Management System for Health Camps", p.name + " consistent header title");
+            assert(Boolean(footer) && Boolean(toggle), p.name + " consistent footer and text-size toggle");
+            if (p.name !== "index.html") {
+              const back = p.win.document.querySelector('a[href="index.html"]');
+              assert(back && back.textContent.indexOf("Back to Home") !== -1, p.name + " consistent 'Back to Home' link");
+            }
+          });
+
+          // B. Index portal links & arrow-key keyboard navigation
+          const cards = Array.prototype.slice.call(homeDoc.querySelectorAll(".portal-card"));
+          assert(
+            cards.length === 3 &&
+            cards[0].getAttribute("href") === "token.html" &&
+            cards[1].getAttribute("href") === "staff.html" &&
+            cards[2].getAttribute("href") === "display.html",
+            "index.html has all 3 entry links"
+          );
+          cards[0].focus();
+          cards[0].dispatchEvent(new homeWin.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+          assert(homeDoc.activeElement === cards[1], "index.html keyboard: ArrowRight moves focus to Staff counter card");
+
+          // C. Keyboard pass on all 4 pages
+          checkKeyboardBasics(homeWin, "index.html");
+          checkKeyboardBasics(tokenWin, "token.html");
+          checkKeyboardBasics(staffWin, "staff.html");
+          checkKeyboardBasics(displayWin, "display.html");
+
+          // D. Contrast audit across all 4 pages
+          checkElementContrast(homeWin, "header.site-header h1", "index.html header h1");
+          checkElementContrast(homeWin, ".portal-card__title", "index.html card title");
+          checkElementContrast(homeWin, ".portal-card--patient .role-badge", "index.html patient badge");
+          checkElementContrast(homeWin, ".portal-card--staff .role-badge", "index.html staff badge");
+          checkElementContrast(homeWin, ".portal-card--display .role-badge", "index.html display badge");
+          checkElementContrast(homeWin, ".step-number", "index.html step badge");
+          checkElementContrast(tokenWin, ".btn--primary", "token.html primary button");
+          checkElementContrast(staffWin, ".btn--staff", "staff.html Call next button");
+          checkElementContrast(staffWin, ".btn--success", "staff.html Mark done button");
+          checkElementContrast(staffWin, ".btn--danger", "staff.html No show button");
+          checkElementContrast(displayWin, ".display-card__title", "display.html service title");
+          checkElementContrast(displayWin, ".display-card__serving", "display.html serving text");
+
+          // E. Full E2E flow: walk-in -> appointment -> priority -> call -> call again -> done -> no show
+          const tForm = tokenDoc.getElementById("token-form");
+          const tName = tokenDoc.getElementById("patient-name");
+          const tDept = tokenDoc.getElementById("service-dept");
+          const tWalkin = tokenDoc.getElementById("visit-walkin");
+          const tAppt = tokenDoc.getElementById("visit-appointment");
+          const tSlot = tokenDoc.getElementById("appointment-slot");
+          const tPrio = tokenDoc.getElementById("priority-flag");
+
+          const lForm = tokenDoc.getElementById("lookup-form");
+          const lCode = tokenDoc.getElementById("lookup-code");
+          const ticketStatus = tokenDoc.getElementById("ticket-status");
+
+          // 1) Issue walk-in G-001
+          setValue(tokenDoc, tName, "E2E Walkin");
+          setValue(tokenDoc, tDept, "G");
+          tWalkin.checked = true;
+          tWalkin.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          tPrio.checked = false;
+          submitForm(tokenDoc, tForm);
+
+          // 2) Issue appointment G-002
+          setValue(tokenDoc, tName, "E2E Appointment");
+          setValue(tokenDoc, tDept, "G");
+          tAppt.checked = true;
+          tAppt.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          setValue(tokenDoc, tSlot, "23:55");
+          tPrio.checked = false;
+          submitForm(tokenDoc, tForm);
+
+          // 3) Issue priority G-003
+          setValue(tokenDoc, tName, "E2E Priority");
+          setValue(tokenDoc, tDept, "G");
+          tWalkin.checked = true;
+          tWalkin.dispatchEvent(new tokenWin.Event("change", { bubbles: true }));
+          tPrio.checked = true;
+          submitForm(tokenDoc, tForm);
+
+          setTimeout(function () {
+            try {
+              const gCard = displayDoc.querySelector('.display-card[data-dept="G"]');
+              const staffCallNext = staffDoc.getElementById("btn-call-next");
+              const staffCallAgain = staffDoc.getElementById("btn-call-again");
+              const staffMarkDone = staffDoc.getElementById("btn-mark-done");
+              const staffNoShow = staffDoc.getElementById("btn-no-show");
+              const staffConfirmOk = staffDoc.getElementById("confirm-ok");
+              const staffBackdrop = staffDoc.getElementById("confirm-backdrop");
+
+              // Verify staff waiting list & display next up before calling
+              assert(staffDoc.getElementById("stat-waiting").textContent === "3", "E2E step 1: staff shows 3 waiting");
+              assert(gCard.querySelector(".display-card__serving").textContent === "Counter is free", "E2E step 1: display shows Counter is free");
+
+              // Call next -> G-003 (Priority)
+              staffCallNext.click();
+              setTimeout(function () {
+                try {
+                  assert(gCard.querySelector(".display-card__serving").textContent === "G-003", "E2E step 2 (Call next): display shows G-003");
+                  setValue(tokenDoc, lCode, "g3");
+                  submitForm(tokenDoc, lForm);
+                  assert(ticketStatus.textContent === "Your turn", "E2E step 2: token.html lookup g3 shows 'Your turn'");
+
+                  // Call again
+                  const spoken = [];
+                  staffWin.SpeechSynthesisUtterance = function (text) { this.text = text; };
+                  Object.defineProperty(staffWin, "speechSynthesis", {
+                    configurable: true,
+                    value: { cancel: function () {}, speak: function (u) { spoken.push(u.text); } }
+                  });
+                  staffCallAgain.click();
+                  assert(spoken[0] === "Token G 3, please come to the General medicine counter", "E2E step 3 (Call again): spoke G 3");
+
+                  // Mark done
+                  staffMarkDone.click();
+                  setTimeout(function () {
+                    try {
+                      assert(gCard.querySelector(".display-card__serving").textContent === "Counter is free", "E2E step 4 (Mark done): display returns to Counter is free");
+                      setValue(tokenDoc, lCode, "G-003");
+                      submitForm(tokenDoc, lForm);
+                      assert(ticketStatus.textContent === "Done", "E2E step 4: token.html lookup G-003 shows 'Done'");
+
+                      // Call next -> G-001 (Walk-in) then No show (also test Escape + Confirm keyboard)
+                      staffCallNext.click();
+                      staffNoShow.focus();
+                      staffNoShow.click();
+                      assert(!staffBackdrop.hidden, "E2E step 5: No show dialog opened");
+                      staffDoc.dispatchEvent(new staffWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                      assert(staffBackdrop.hidden && staffDoc.activeElement === staffNoShow, "E2E keyboard: Escape closes dialog and restores focus to No show button");
+
+                      staffNoShow.click();
+                      staffConfirmOk.click();
+                      setTimeout(function () {
+                        try {
+                          assert(gCard.querySelector(".display-card__serving").textContent === "Counter is free", "E2E step 5 (No show): display returns to Counter is free");
+                          assert(staffDoc.getElementById("stat-missed").textContent === "1", "E2E step 5: staff Missed=1");
+                          setValue(tokenDoc, lCode, "g 1");
+                          submitForm(tokenDoc, lForm);
+                          assert(ticketStatus.textContent === "Missed", "E2E step 5: token.html lookup 'g 1' shows 'Missed'");
+
+                          resultsEl.textContent = "ALL TESTS PASSED (" + logs.length + " assertions)\n" + logs.join("\n");
+                        } catch (err) {
+                          resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                        }
+                      }, 150);
+                    } catch (err) {
+                      resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                    }
+                  }, 150);
+                } catch (err) {
+                  resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+                }
+              }, 150);
+            } catch (err) {
+              resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+            }
+          }, 150);
+        } catch (err) {
+          resultsEl.textContent = "TEST FAILURE: " + (err && err.stack ? err.stack : String(err)) + "\n" + logs.join("\n");
+        }
+      }
+
+      [homeFrame, tokenFrame, staffFrame, displayFrame].forEach(function (f) {
+        f.addEventListener("load", onAllLoaded);
+      });
+    })();
+  </script>
+</body>
+</html>

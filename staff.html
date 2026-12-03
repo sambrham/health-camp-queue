@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Staff Counter &middot; Digital Queue Management System for Health Camps</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="queue.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="staff.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <path d="M16 6v20M6 16h20" />
+          </svg>
+        </div>
+        <div>
+          <h1>Digital Queue Management System for Health Camps</h1>
+          <p class="tagline">Staff counter console for calling patients and managing service queues.</p>
+        </div>
+      </div>
+      <div class="header-controls">
+        <button type="button" id="text-size-toggle" class="text-size-btn" aria-pressed="false">
+          Large Text: Off
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-content" tabindex="-1">
+    <div class="page-top-bar">
+      <a href="index.html" class="back-link">&larr; Back to Home</a>
+      <span class="role-badge role-badge--staff">Camp Staff</span>
+    </div>
+
+    <p id="staff-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+
+    <section class="panel-card service-picker-bar" aria-labelledby="service-picker-label">
+      <div class="service-picker-inner">
+        <div>
+          <label id="service-picker-label" for="staff-dept" class="service-picker-label">
+            Service counter
+          </label>
+          <p class="service-picker-hint">Select the clinic desk you are managing.</p>
+        </div>
+        <select id="staff-dept" name="dept" class="service-picker-select">
+          <option value="G">G &mdash; General medicine</option>
+          <option value="E">E &mdash; Eye check</option>
+          <option value="D">D &mdash; Dental</option>
+          <option value="P">P &mdash; Child health</option>
+        </select>
+      </div>
+    </section>
+
+    <div class="staff-layout">
+      <div class="staff-primary-column">
+        <section class="panel-card serving-panel" aria-labelledby="serving-heading">
+          <div class="panel-header-row">
+            <h2 id="serving-heading">Now serving</h2>
+            <span id="serving-dept-label" class="role-badge role-badge--staff"></span>
+          </div>
+
+          <div id="serving-content" class="serving-content" aria-live="polite">
+            <p class="serving-empty">No one at the counter. Press Call next.</p>
+          </div>
+
+          <div class="staff-actions" role="group" aria-label="Counter actions">
+            <button type="button" id="btn-call-next" class="btn btn--staff">
+              Call next
+            </button>
+            <button type="button" id="btn-call-again" class="btn btn--secondary">
+              Call again
+            </button>
+            <button type="button" id="btn-mark-done" class="btn btn--success">
+              Mark done
+            </button>
+            <button type="button" id="btn-no-show" class="btn btn--danger">
+              No show
+            </button>
+          </div>
+        </section>
+
+        <section class="panel-card" aria-labelledby="stats-heading">
+          <h2 id="stats-heading">Counter stats</h2>
+          <dl class="stats-grid" aria-live="polite">
+            <div class="stat-tile">
+              <dt>Waiting</dt>
+              <dd id="stat-waiting">0</dd>
+            </div>
+            <div class="stat-tile">
+              <dt>Seen</dt>
+              <dd id="stat-seen">0</dd>
+            </div>
+            <div class="stat-tile">
+              <dt>Missed</dt>
+              <dd id="stat-missed">0</dd>
+            </div>
+          </dl>
+
+          <div class="stats-footer">
+            <button type="button" id="btn-clear-all" class="btn btn--danger-outline">
+              Clear all tokens
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel-card" aria-labelledby="waiting-heading">
+        <div class="panel-header-row">
+          <h2 id="waiting-heading">Waiting list</h2>
+          <span id="waiting-count-pill" class="count-pill">0 waiting</span>
+        </div>
+
+        <ol id="waiting-list" class="waiting-list" aria-live="polite"></ol>
+        <p id="waiting-empty" class="waiting-empty">No patients waiting for this service.</p>
+      </section>
+    </div>
+  </main>
+
+  <div id="confirm-backdrop" class="dialog-backdrop" hidden>
+    <div
+      id="confirm-dialog"
+      class="confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-message"
+    >
+      <h2 id="confirm-title">Confirm action</h2>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-cancel" class="btn btn--secondary">Cancel</button>
+        <button type="button" id="confirm-ok" class="btn btn--danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Digital Queue Management System for Health Camps</p>
+    </div>
+  </footer>
+</body>
+</html>
