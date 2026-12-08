@@ -6,6 +6,7 @@
   <title>Display Board &middot; Digital Queue Management System for Health Camps</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="style.css" />
+  <script src="api/boot.js"></script>
   <script src="queue.js" defer></script>
   <script src="app.js" defer></script>
   <script src="display.js" defer></script>
@@ -40,6 +41,7 @@
         </div>
 
         <div class="display-controls">
+          <span id="connection-status" data-variant="header" class="connection-badge connection-badge--header" aria-live="polite"></span>
           <a href="index.html" class="display-home-link">&larr; Back to Home</a>
           <button type="button" id="text-size-toggle" class="text-size-btn" aria-pressed="false">
             Large Text: Off

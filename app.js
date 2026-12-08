@@ -6,6 +6,13 @@
   var toggleBtn = document.getElementById("text-size-toggle");
   var portalCards = Array.prototype.slice.call(document.querySelectorAll(".portal-card"));
 
+  function after(valueOrPromise, onDone) {
+    if (valueOrPromise && typeof valueOrPromise.then === "function") {
+      return valueOrPromise.then(onDone, function () {});
+    }
+    return onDone(valueOrPromise);
+  }
+
   function applyTextSize(enabled) {
     root.classList.toggle("large-text", enabled);
     if (toggleBtn) {
@@ -62,50 +69,62 @@
     });
   });
 
+  // Render connection status pill when HCQueue and #connection-status exist.
+  var connStatusEl = document.getElementById("connection-status");
+  if (connStatusEl && window.HCQueue && typeof window.HCQueue.getConnectionStatus === "function") {
+    var renderConn = function (status) {
+      var s = status || window.HCQueue.getConnectionStatus();
+      connStatusEl.textContent = s.label;
+      connStatusEl.title = s.detail || s.label;
+      connStatusEl.className = "connection-badge connection-badge--" + s.mode +
+        (connStatusEl.dataset.variant === "header" ? " connection-badge--header" : "");
+    };
+    renderConn();
+    window.HCQueue.onConnectionChange(renderConn);
+  }
+
   // Render live queue snapshot on subpages that include queue.js and #queue-live-status.
   var liveStatusEl = document.getElementById("queue-live-status");
   if (liveStatusEl && window.HCQueue) {
     var renderLiveStatus = function () {
-      var services = window.HCQueue.SERVICES;
-      var deptCodes = Object.keys(services);
-      liveStatusEl.textContent = "";
+      after(window.HCQueue.getBoard(), function (board) {
+        if (!board || !Array.isArray(board.services)) {
+          return;
+        }
+        liveStatusEl.textContent = "";
 
-      var heading = document.createElement("h3");
-      heading.className = "live-status__heading";
-      heading.textContent = "Live Queue Summary";
-      liveStatusEl.appendChild(heading);
+        var heading = document.createElement("h3");
+        heading.className = "live-status__heading";
+        heading.textContent = "Live Queue Summary";
+        liveStatusEl.appendChild(heading);
 
-      var list = document.createElement("ul");
-      list.className = "live-status__list";
+        var list = document.createElement("ul");
+        list.className = "live-status__list";
 
-      deptCodes.forEach(function (code) {
-        var service = services[code];
-        var serving = window.HCQueue.servingNow(code);
-        var waiting = window.HCQueue.waitingList(code);
+        board.services.forEach(function (svc) {
+          var item = document.createElement("li");
+          item.className = "live-status__item";
 
-        var item = document.createElement("li");
-        item.className = "live-status__item";
+          var nameSpan = document.createElement("span");
+          nameSpan.className = "live-status__dept";
+          nameSpan.textContent = svc.name + " (" + svc.dept + ")";
 
-        var nameSpan = document.createElement("span");
-        nameSpan.className = "live-status__dept";
-        nameSpan.textContent = service.name + " (" + code + ")";
+          var metaSpan = document.createElement("span");
+          metaSpan.className = "live-status__meta";
+          metaSpan.textContent =
+            "Serving: " + (svc.servingCode ? svc.servingCode : "None") +
+            " · Waiting: " + svc.waitingCount;
 
-        var metaSpan = document.createElement("span");
-        metaSpan.className = "live-status__meta";
-        metaSpan.textContent =
-          "Serving: " + (serving ? serving.code : "None") +
-          " · Waiting: " + waiting.length;
+          item.appendChild(nameSpan);
+          item.appendChild(metaSpan);
+          list.appendChild(item);
+        });
 
-        item.appendChild(nameSpan);
-        item.appendChild(metaSpan);
-        list.appendChild(item);
+        liveStatusEl.appendChild(list);
       });
-
-      liveStatusEl.appendChild(list);
     };
 
     renderLiveStatus();
     window.HCQueue.subscribe(renderLiveStatus);
   }
 })();
-

@@ -2,6 +2,8 @@
   "use strict";
 
   const STORAGE_KEY = "hcq.v1";
+  const STAFF_PIN_SESSION_KEY = "hcq.staff.pin";
+  const POLL_FALLBACK_MS = 3000;
 
   const SERVICES = Object.freeze({
     G: Object.freeze({ code: "G", name: "General medicine", avgMinutes: 8 }),
@@ -12,7 +14,16 @@
 
   const DEPT_CODES = Object.freeze(Object.keys(SERVICES));
   const listeners = new Set();
+  const connectionListeners = new Set();
   const memoryFallback = { store: null };
+
+  let serverMode = Boolean(globalScope && globalScope.__HCQ_SERVER__);
+  let connectionState = serverMode
+    ? { mode: "online", label: "Connecting…", detail: "Connecting to camp server" }
+    : { mode: "offline", label: "Offline demo mode", detail: "Using browser storage on this device" };
+
+  let eventSource = null;
+  let pollTimer = null;
 
   function createEmptyState() {
     return {
@@ -29,6 +40,17 @@
       }
     } catch (err) {
       // Fall back to in-memory store when localStorage is unavailable.
+    }
+    return null;
+  }
+
+  function getSessionStorage() {
+    try {
+      if (globalScope && globalScope.sessionStorage) {
+        return globalScope.sessionStorage;
+      }
+    } catch (err) {
+      // Ignore sessionStorage errors in restricted contexts.
     }
     return null;
   }
@@ -64,15 +86,12 @@
     if (type === "walk-in") {
       return nowMs;
     }
-
     if (typeof slot === "number" && Number.isFinite(slot)) {
       return slot;
     }
-
     if (slot instanceof Date && Number.isFinite(slot.getTime())) {
       return slot.getTime();
     }
-
     if (typeof slot === "string") {
       const trimmed = slot.trim();
       const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
@@ -86,13 +105,11 @@
           return d.getTime();
         }
       }
-
       const parsed = Date.parse(trimmed);
       if (Number.isFinite(parsed)) {
         return parsed;
       }
     }
-
     throw new Error("Appointments require a valid slot time.");
   }
 
@@ -159,16 +176,58 @@
     return a.seq - b.seq;
   }
 
-  function notifyListeners(action, token, state) {
-    const payload = {
-      action,
-      token: cloneToken(token),
-      state: {
-        version: state.version,
-        counters: Object.assign({}, state.counters),
-        tokens: state.tokens.map(cloneToken)
+  function setConnectionState(next) {
+    if (
+      connectionState.mode === next.mode &&
+      connectionState.label === next.label &&
+      connectionState.detail === next.detail
+    ) {
+      return;
+    }
+    connectionState = Object.assign({}, next);
+    const snapshot = Object.assign({}, connectionState);
+    connectionListeners.forEach(function (fn) {
+      try {
+        fn(snapshot);
+      } catch (err) {
+        // Isolate subscriber errors.
       }
+    });
+  }
+
+  function getConnectionStatus() {
+    return Object.assign({}, connectionState);
+  }
+
+  function onConnectionChange(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("onConnectionChange expects a callback function.");
+    }
+    connectionListeners.add(listener);
+    return function unsubscribe() {
+      connectionListeners.delete(listener);
     };
+  }
+
+  function isServerMode() {
+    return serverMode;
+  }
+
+  function notifyListeners(action, token, state, extra) {
+    const payload = Object.assign(
+      {
+        action,
+        token: cloneToken(token),
+        state: state
+          ? {
+              version: state.version,
+              counters: Object.assign({}, state.counters),
+              tokens: state.tokens.map(cloneToken)
+            }
+          : null
+      },
+      extra || {}
+    );
 
     listeners.forEach(function (fn) {
       try {
@@ -178,12 +237,42 @@
       }
     });
 
-    if (globalScope && typeof globalScope.dispatchEvent === "function" && typeof globalScope.CustomEvent === "function") {
+    if (
+      globalScope &&
+      typeof globalScope.dispatchEvent === "function" &&
+      typeof globalScope.CustomEvent === "function"
+    ) {
       globalScope.dispatchEvent(new globalScope.CustomEvent("hcq:change", { detail: payload }));
     }
   }
 
-  function issueToken(options) {
+  // Staff session PIN helpers (sessionStorage only).
+  function getStaffPin() {
+    const ss = getSessionStorage();
+    if (!ss) return "";
+    try {
+      return ss.getItem(STAFF_PIN_SESSION_KEY) || "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function setStaffPin(pin) {
+    const ss = getSessionStorage();
+    if (!ss) return;
+    try {
+      if (pin) {
+        ss.setItem(STAFF_PIN_SESSION_KEY, String(pin));
+      } else {
+        ss.removeItem(STAFF_PIN_SESSION_KEY);
+      }
+    } catch (err) {
+      // Ignore storage errors.
+    }
+  }
+
+  // Offline synchronous helpers
+  function offlineIssueToken(options) {
     const input = options || {};
     const dept = normalizeDept(input.dept);
     const type = normalizeType(input.type);
@@ -216,7 +305,7 @@
     return cloneToken(token);
   }
 
-  function getToken(code) {
+  function offlineGetToken(code) {
     if (typeof code !== "string" || !code.trim()) {
       return null;
     }
@@ -228,7 +317,7 @@
     return cloneToken(match || null);
   }
 
-  function waitingList(dept) {
+  function offlineWaitingList(dept) {
     const state = readState();
     const filterDept = dept !== undefined && dept !== null && dept !== "" ? normalizeDept(dept) : null;
 
@@ -240,7 +329,7 @@
       .map(cloneToken);
   }
 
-  function servingNow(dept) {
+  function offlineServingNow(dept) {
     const state = readState();
     if (dept !== undefined && dept !== null && dept !== "") {
       const normalized = normalizeDept(dept);
@@ -257,7 +346,7 @@
       .map(cloneToken);
   }
 
-  function callNext(dept) {
+  function offlineCallNext(dept) {
     const normalized = normalizeDept(dept);
     const state = readState();
 
@@ -290,7 +379,7 @@
     return cloneToken(target);
   }
 
-  function finishServing(dept, nextStatus) {
+  function offlineFinishServing(dept, nextStatus) {
     const normalized = normalizeDept(dept);
     const state = readState();
     const target = state.tokens.find(function (t) {
@@ -309,20 +398,12 @@
     return cloneToken(target);
   }
 
-  function markDone(dept) {
-    return finishServing(dept, "done");
-  }
-
-  function markNoShow(dept) {
-    return finishServing(dept, "no-show");
-  }
-
-  function estimateWait(tokenInput) {
+  function offlineEstimateWait(tokenInput) {
     let token = null;
     if (typeof tokenInput === "string") {
-      token = getToken(tokenInput);
+      token = offlineGetToken(tokenInput);
     } else if (tokenInput && typeof tokenInput === "object") {
-      token = tokenInput.code ? getToken(tokenInput.code) || tokenInput : tokenInput;
+      token = tokenInput.code ? offlineGetToken(tokenInput.code) || tokenInput : tokenInput;
     }
 
     if (!token || token.status !== "waiting") {
@@ -330,7 +411,7 @@
     }
 
     const dept = normalizeDept(token.dept);
-    const queue = waitingList(dept);
+    const queue = offlineWaitingList(dept);
     const position = queue.findIndex(function (t) {
       return t.code === token.code;
     });
@@ -339,8 +420,545 @@
       return 0;
     }
 
-    const activeOffset = servingNow(dept) ? 1 : 0;
+    const activeOffset = offlineServingNow(dept) ? 1 : 0;
     return (position + activeOffset) * SERVICES[dept].avgMinutes;
+  }
+
+  function offlineGetBoard() {
+    const services = DEPT_CODES.map(function (dept) {
+      const service = SERVICES[dept];
+      const serving = offlineServingNow(dept);
+      const waiting = offlineWaitingList(dept);
+      return {
+        dept,
+        name: service.name,
+        avgMinutes: service.avgMinutes,
+        servingCode: serving ? serving.code : null,
+        nextUpCodes: waiting.slice(0, 3).map(function (t) { return t.code; }),
+        waitingCount: waiting.length
+      };
+    });
+    return { services, timestamp: Date.now() };
+  }
+
+  function offlineGetQueue(dept) {
+    const normalized = normalizeDept(dept);
+    const state = readState();
+    const serving = offlineServingNow(normalized);
+    const waiting = offlineWaitingList(normalized);
+    const stats = { waiting: 0, seen: 0, missed: 0, totalAll: state.tokens.length };
+
+    state.tokens.forEach(function (t) {
+      if (t.dept !== normalized) return;
+      if (t.status === "waiting") stats.waiting += 1;
+      else if (t.status === "done") stats.seen += 1;
+      else if (t.status === "no-show") stats.missed += 1;
+    });
+
+    return {
+      dept: normalized,
+      service: SERVICES[normalized],
+      serving,
+      waiting,
+      stats
+    };
+  }
+
+  function offlineGetSummary() {
+    const state = readState();
+    const byDept = {};
+    DEPT_CODES.forEach(function (dept) {
+      byDept[dept] = {
+        dept,
+        name: SERVICES[dept].name,
+        issued: 0,
+        seen: 0,
+        missed: 0,
+        waiting: 0,
+        serving: 0,
+        calledCount: 0,
+        totalWaitMs: 0,
+        avgWaitMinutes: null
+      };
+    });
+    const totals = {
+      issued: 0,
+      seen: 0,
+      missed: 0,
+      waiting: 0,
+      serving: 0,
+      calledCount: 0,
+      totalWaitMs: 0,
+      avgWaitMinutes: null
+    };
+
+    state.tokens.forEach(function (t) {
+      const b = byDept[t.dept];
+      if (!b) return;
+      b.issued += 1;
+      totals.issued += 1;
+      if (t.status === "done") {
+        b.seen += 1;
+        totals.seen += 1;
+      } else if (t.status === "no-show") {
+        b.missed += 1;
+        totals.missed += 1;
+      } else if (t.status === "waiting") {
+        b.waiting += 1;
+        totals.waiting += 1;
+      } else if (t.status === "serving") {
+        b.serving += 1;
+        totals.serving += 1;
+      }
+      if (t.calledAt !== null && t.calledAt !== undefined) {
+        const waitMs = Math.max(0, Number(t.calledAt) - Number(t.readyAt));
+        b.calledCount += 1;
+        b.totalWaitMs += waitMs;
+        totals.calledCount += 1;
+        totals.totalWaitMs += waitMs;
+      }
+    });
+
+    DEPT_CODES.forEach(function (dept) {
+      const b = byDept[dept];
+      b.avgWaitMinutes = b.calledCount > 0
+        ? Math.round((b.totalWaitMs / b.calledCount / 60000) * 10) / 10
+        : null;
+      delete b.calledCount;
+      delete b.totalWaitMs;
+    });
+    totals.avgWaitMinutes = totals.calledCount > 0
+      ? Math.round((totals.totalWaitMs / totals.calledCount / 60000) * 10) / 10
+      : null;
+    delete totals.calledCount;
+    delete totals.totalWaitMs;
+
+    return {
+      services: DEPT_CODES.map(function (d) { return byDept[d]; }),
+      totals
+    };
+  }
+
+  function csvCell(value) {
+    const str = value === undefined || value === null ? "" : String(value);
+    if (/[",\r\n]/.test(str)) {
+      return '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+  }
+
+  function offlineExportCsv() {
+    const state = readState();
+    const lines = ["token,service,visit_type,priority,issued_time,called_time,status"];
+    state.tokens.forEach(function (t) {
+      const serviceName = SERVICES[t.dept] ? SERVICES[t.dept].name : t.dept;
+      const visitType = t.type === "appointment" && t.slot
+        ? "appointment (" + t.slot + ")"
+        : t.type;
+      const priorityLabel = t.priority ? "Yes" : "No";
+      const issuedIso = new Date(t.createdAt).toISOString();
+      const calledIso = t.calledAt !== null && t.calledAt !== undefined
+        ? new Date(t.calledAt).toISOString()
+        : "";
+      lines.push([
+        csvCell(t.code),
+        csvCell(serviceName),
+        csvCell(visitType),
+        csvCell(priorityLabel),
+        csvCell(issuedIso),
+        csvCell(calledIso),
+        csvCell(t.status)
+      ].join(","));
+    });
+    return lines.join("\r\n") + "\r\n";
+  }
+
+  // Online REST API helpers
+  function apiFetch(url, options) {
+    const opts = Object.assign({ headers: {} }, options || {});
+    if (opts.staffAuth) {
+      const pin = getStaffPin();
+      if (pin) {
+        opts.headers["X-Staff-Pin"] = pin;
+      }
+      delete opts.staffAuth;
+    }
+
+    return globalScope.fetch(url, opts).then(
+      function (res) {
+        if (connectionState.mode === "offline") {
+          setConnectionState({
+            mode: eventSource && eventSource.readyState === 1 ? "online" : "polling",
+            label: eventSource && eventSource.readyState === 1 ? "Live synced" : "Live (3s poll)",
+            detail: "Connected to camp server"
+          });
+        }
+        return res.text().then(function (text) {
+          let data = null;
+          if (text) {
+            try {
+              data = JSON.parse(text);
+            } catch (e) {
+              data = text;
+            }
+          }
+          if (!res.ok) {
+            const message = data && data.error ? data.error : "Request failed (" + res.status + ").";
+            const err = new Error(message);
+            err.status = res.status;
+            err.field = data && data.field ? data.field : null;
+            throw err;
+          }
+          return data;
+        });
+      },
+      function (networkErr) {
+        serverMode = false;
+        stopPolling();
+        if (eventSource) {
+          try {
+            eventSource.close();
+          } catch (_) {}
+          eventSource = null;
+        }
+        setConnectionState({
+          mode: "offline",
+          label: "Offline demo mode",
+          detail: "Server unreachable; using browser storage"
+        });
+        throw networkErr;
+      }
+    );
+  }
+
+  function startPolling() {
+    if (pollTimer || !globalScope || typeof globalScope.setInterval !== "function") {
+      return;
+    }
+    pollTimer = globalScope.setInterval(function () {
+      notifyListeners("poll", null, null);
+    }, POLL_FALLBACK_MS);
+  }
+
+  function stopPolling() {
+    if (pollTimer && globalScope && typeof globalScope.clearInterval === "function") {
+      globalScope.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function connectEvents() {
+    if (!serverMode || !globalScope) {
+      return;
+    }
+    if (typeof globalScope.EventSource !== "function") {
+      setConnectionState({
+        mode: "polling",
+        label: "Live (3s poll)",
+        detail: "Polling camp server every 3 seconds"
+      });
+      startPolling();
+      return;
+    }
+
+    try {
+      eventSource = new globalScope.EventSource("api/events");
+
+      eventSource.addEventListener("connected", function () {
+        stopPolling();
+        setConnectionState({
+          mode: "online",
+          label: "Live synced",
+          detail: "Connected to camp server (SSE)"
+        });
+      });
+
+      eventSource.onopen = function () {
+        stopPolling();
+        setConnectionState({
+          mode: "online",
+          label: "Live synced",
+          detail: "Connected to camp server (SSE)"
+        });
+      };
+
+      eventSource.addEventListener("queue", function (event) {
+        let data = {};
+        try {
+          data = JSON.parse(event.data);
+        } catch (err) {
+          data = {};
+        }
+        notifyListeners(data.action || "sse", null, null, {
+          dept: data.dept || null,
+          code: data.code || null
+        });
+      });
+
+      eventSource.onerror = function () {
+        setConnectionState({
+          mode: "polling",
+          label: "Live (3s poll)",
+          detail: "Reconnecting stream; polling every 3 seconds"
+        });
+        startPolling();
+      };
+    } catch (err) {
+      setConnectionState({
+        mode: "polling",
+        label: "Live (3s poll)",
+        detail: "Polling camp server every 3 seconds"
+      });
+      startPolling();
+    }
+  }
+
+  // Public API functions (sync in offline mode, Promise in online server mode)
+  function issueToken(options) {
+    if (!serverMode) {
+      return offlineIssueToken(options);
+    }
+    return apiFetch("api/tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options || {})
+    }).then(function (data) {
+      notifyListeners("issue", data.token, null, { dept: data.token.dept, code: data.token.code });
+      return data.token;
+    });
+  }
+
+  function getToken(code) {
+    if (!serverMode) {
+      return offlineGetToken(code);
+    }
+    if (typeof code !== "string" || !code.trim()) {
+      return Promise.resolve(null);
+    }
+    return apiFetch("api/tokens/" + encodeURIComponent(code.trim())).then(
+      function (data) {
+        return data.token;
+      },
+      function (err) {
+        if (err && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
+    );
+  }
+
+  function getTokenDetails(code) {
+    if (!serverMode) {
+      const token = offlineGetToken(code);
+      if (!token) return null;
+      const waiting = offlineWaitingList(token.dept);
+      const pos = token.status === "waiting"
+        ? waiting.findIndex(function (t) { return t.code === token.code; })
+        : -1;
+      return {
+        token,
+        position: pos >= 0 ? pos + 1 : null,
+        waitingCount: waiting.length,
+        estimatedWait: offlineEstimateWait(token)
+      };
+    }
+    if (typeof code !== "string" || !code.trim()) {
+      return Promise.resolve(null);
+    }
+    return apiFetch("api/tokens/" + encodeURIComponent(code.trim())).then(
+      function (data) {
+        return data;
+      },
+      function (err) {
+        if (err && err.status === 404) {
+          return null;
+        }
+        throw err;
+      }
+    );
+  }
+
+  function waitingList(dept) {
+    if (!serverMode) {
+      return offlineWaitingList(dept);
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/queue/" + encodeURIComponent(code)).then(function (data) {
+      return data.waiting || [];
+    });
+  }
+
+  function servingNow(dept) {
+    if (!serverMode) {
+      return offlineServingNow(dept);
+    }
+    if (dept !== undefined && dept !== null && dept !== "") {
+      const code = normalizeDept(dept);
+      return apiFetch("api/queue/" + encodeURIComponent(code)).then(function (data) {
+        return data.serving || null;
+      });
+    }
+    return Promise.all(
+      DEPT_CODES.map(function (d) {
+        return apiFetch("api/queue/" + encodeURIComponent(d)).then(function (data) {
+          return data.serving;
+        });
+      })
+    ).then(function (list) {
+      return list.filter(Boolean);
+    });
+  }
+
+  function callNext(dept) {
+    if (!serverMode) {
+      return offlineCallNext(dept);
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/counters/" + encodeURIComponent(code) + "/next", {
+      method: "POST",
+      staffAuth: true
+    }).then(function (data) {
+      if (data.token) {
+        notifyListeners("callNext", data.token, null, { dept: code, code: data.token.code });
+      }
+      return data.token || null;
+    });
+  }
+
+  function callAgain(dept) {
+    if (!serverMode) {
+      return offlineServingNow(dept);
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/counters/" + encodeURIComponent(code) + "/again", {
+      method: "POST",
+      staffAuth: true
+    }).then(function (data) {
+      return data.token || null;
+    });
+  }
+
+  function markDone(dept) {
+    if (!serverMode) {
+      return offlineFinishServing(dept, "done");
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/counters/" + encodeURIComponent(code) + "/done", {
+      method: "POST",
+      staffAuth: true
+    }).then(function (data) {
+      if (data.token) {
+        notifyListeners("done", data.token, null, { dept: code, code: data.token.code });
+      }
+      return data.token || null;
+    });
+  }
+
+  function markNoShow(dept) {
+    if (!serverMode) {
+      return offlineFinishServing(dept, "no-show");
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/counters/" + encodeURIComponent(code) + "/skip", {
+      method: "POST",
+      staffAuth: true
+    }).then(function (data) {
+      if (data.token) {
+        notifyListeners("no-show", data.token, null, { dept: code, code: data.token.code });
+      }
+      return data.token || null;
+    });
+  }
+
+  function clearAll() {
+    if (!serverMode) {
+      const storage = getStorage();
+      if (storage) {
+        try {
+          storage.removeItem(STORAGE_KEY);
+        } catch (err) {
+          // Ignore storage errors.
+        }
+      }
+      memoryFallback.store = null;
+      const empty = createEmptyState();
+      notifyListeners("clear", null, empty);
+      return true;
+    }
+    return apiFetch("api/admin/clear", {
+      method: "POST",
+      staffAuth: true
+    }).then(function () {
+      notifyListeners("clear", null, null);
+      return true;
+    });
+  }
+
+  function estimateWait(tokenInput) {
+    if (!serverMode) {
+      return offlineEstimateWait(tokenInput);
+    }
+    const code = typeof tokenInput === "string"
+      ? tokenInput
+      : tokenInput && tokenInput.code
+        ? tokenInput.code
+        : "";
+    if (!code) {
+      return Promise.resolve(0);
+    }
+    return getTokenDetails(code).then(function (details) {
+      return details ? details.estimatedWait : 0;
+    });
+  }
+
+  function getBoard() {
+    if (!serverMode) {
+      return offlineGetBoard();
+    }
+    return apiFetch("api/board");
+  }
+
+  function getQueue(dept) {
+    if (!serverMode) {
+      return offlineGetQueue(dept);
+    }
+    const code = normalizeDept(dept);
+    return apiFetch("api/queue/" + encodeURIComponent(code));
+  }
+
+  function getSummary() {
+    if (!serverMode) {
+      return offlineGetSummary();
+    }
+    return apiFetch("api/staff/summary", { staffAuth: true });
+  }
+
+  function exportCsv() {
+    if (!serverMode) {
+      return offlineExportCsv();
+    }
+    return apiFetch("api/staff/export.csv", { staffAuth: true });
+  }
+
+  function verifyPin(pin) {
+    if (!serverMode) {
+      return true;
+    }
+    return globalScope.fetch("api/staff/verify", {
+      method: "POST",
+      headers: { "X-Staff-Pin": String(pin || "").trim() }
+    }).then(function (res) {
+      return res.json().then(function (data) {
+        if (!res.ok) {
+          const err = new Error(data && data.error ? data.error : "PIN verification failed.");
+          err.status = res.status;
+          throw err;
+        }
+        setStaffPin(String(pin || "").trim());
+        return true;
+      });
+    });
   }
 
   function subscribe(listener) {
@@ -355,10 +973,14 @@
 
   if (globalScope && typeof globalScope.addEventListener === "function") {
     globalScope.addEventListener("storage", function (event) {
-      if (event.key === STORAGE_KEY || event.key === null) {
+      if (!serverMode && (event.key === STORAGE_KEY || event.key === null)) {
         notifyListeners("storage", null, readState());
       }
     });
+  }
+
+  if (serverMode) {
+    connectEvents();
   }
 
   const api = Object.freeze({
@@ -366,12 +988,25 @@
     SERVICES,
     issueToken,
     getToken,
+    getTokenDetails,
     waitingList,
     servingNow,
     callNext,
+    callAgain,
     markDone,
     markNoShow,
+    clearAll,
     estimateWait,
+    getBoard,
+    getQueue,
+    getSummary,
+    exportCsv,
+    verifyPin,
+    getStaffPin,
+    setStaffPin,
+    isServerMode,
+    getConnectionStatus,
+    onConnectionChange,
     subscribe
   });
 
@@ -383,4 +1018,3 @@
     module.exports = api;
   }
 })(typeof window !== "undefined" ? window : globalThis);
-

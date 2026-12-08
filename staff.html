@@ -6,6 +6,7 @@
   <title>Staff Counter &middot; Digital Queue Management System for Health Camps</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="style.css" />
+  <script src="api/boot.js"></script>
   <script src="queue.js" defer></script>
   <script src="app.js" defer></script>
   <script src="staff.js" defer></script>
@@ -37,10 +38,35 @@
   <main id="main-content" class="container main-content" tabindex="-1">
     <div class="page-top-bar">
       <a href="index.html" class="back-link">&larr; Back to Home</a>
-      <span class="role-badge role-badge--staff">Camp Staff</span>
+      <div class="page-top-meta">
+        <span id="connection-status" class="connection-badge" aria-live="polite"></span>
+        <span class="role-badge role-badge--staff">Camp Staff</span>
+      </div>
     </div>
 
     <p id="staff-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+
+    <section id="staff-pin-panel" class="panel-card staff-pin-panel" aria-labelledby="pin-heading" hidden>
+      <h2 id="pin-heading">Staff PIN required</h2>
+      <p class="panel-intro">Enter the camp staff PIN to unlock counter controls, summary stats, and CSV export for this browser session.</p>
+      <form id="staff-pin-form" class="pin-form" novalidate>
+        <div class="form-field pin-form__field">
+          <label for="staff-pin-input">Staff PIN</label>
+          <div class="lookup-row">
+            <input
+              type="password"
+              id="staff-pin-input"
+              name="pin"
+              autocomplete="off"
+              inputmode="numeric"
+              aria-describedby="staff-pin-error"
+            />
+            <button type="submit" id="btn-unlock-staff" class="btn btn--staff">Unlock Counter</button>
+          </div>
+          <p id="staff-pin-error" class="field-error" role="alert"></p>
+        </div>
+      </form>
+    </section>
 
     <section class="panel-card service-picker-bar" aria-labelledby="service-picker-label">
       <div class="service-picker-inner">
@@ -50,12 +76,17 @@
           </label>
           <p class="service-picker-hint">Select the clinic desk you are managing.</p>
         </div>
-        <select id="staff-dept" name="dept" class="service-picker-select">
-          <option value="G">G &mdash; General medicine</option>
-          <option value="E">E &mdash; Eye check</option>
-          <option value="D">D &mdash; Dental</option>
-          <option value="P">P &mdash; Child health</option>
-        </select>
+        <div class="service-picker-actions">
+          <select id="staff-dept" name="dept" class="service-picker-select">
+            <option value="G">G &mdash; General medicine</option>
+            <option value="E">E &mdash; Eye check</option>
+            <option value="D">D &mdash; Dental</option>
+            <option value="P">P &mdash; Child health</option>
+          </select>
+          <button type="button" id="btn-lock-staff" class="btn btn--secondary" hidden>
+            Lock counter
+          </button>
+        </div>
       </div>
     </section>
 
@@ -122,6 +153,39 @@
         <p id="waiting-empty" class="waiting-empty">No patients waiting for this service.</p>
       </section>
     </div>
+
+    <section id="camp-summary-panel" class="panel-card camp-summary-panel" aria-labelledby="summary-heading">
+      <div class="panel-header-row">
+        <div>
+          <h2 id="summary-heading">Camp summary</h2>
+          <p class="panel-intro summary-intro">Real-time counts and average wait times across all services.</p>
+        </div>
+        <button type="button" id="btn-export-csv" class="btn btn--secondary">
+          Export CSV
+        </button>
+      </div>
+
+      <p id="summary-locked-note" class="waiting-empty" hidden>
+        Unlock with the staff PIN above to view the camp summary and export CSV records.
+      </p>
+
+      <div id="summary-table-wrap" class="summary-table-wrap">
+        <table class="summary-table">
+          <thead>
+            <tr>
+              <th scope="col">Service</th>
+              <th scope="col">Issued</th>
+              <th scope="col">Seen</th>
+              <th scope="col">Missed</th>
+              <th scope="col">Waiting</th>
+              <th scope="col">Avg wait</th>
+            </tr>
+          </thead>
+          <tbody id="summary-tbody"></tbody>
+          <tfoot id="summary-tfoot"></tfoot>
+        </table>
+      </div>
+    </section>
   </main>
 
   <div id="confirm-backdrop" class="dialog-backdrop" hidden>

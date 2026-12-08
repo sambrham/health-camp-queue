@@ -3,6 +3,13 @@
 
   var DEPT_STORAGE_KEY = "hcq.staff.dept";
 
+  function after(valueOrPromise, onDone, onError) {
+    if (valueOrPromise && typeof valueOrPromise.then === "function") {
+      return valueOrPromise.then(onDone, onError);
+    }
+    return onDone(valueOrPromise);
+  }
+
   function formatSpokenCode(code) {
     var match = /^([A-Z]+)-0*(\d+)$/i.exec(String(code || "").trim());
     if (!match) {
@@ -22,6 +29,13 @@
     return "Walk-in";
   }
 
+  function formatAvgWait(avgWaitMinutes) {
+    if (avgWaitMinutes === null || avgWaitMinutes === undefined) {
+      return "—";
+    }
+    return avgWaitMinutes + " min";
+  }
+
   function initStaffPage() {
     var queue = globalScope.HCQueue;
     if (!queue) {
@@ -33,11 +47,18 @@
     var servingContent = document.getElementById("serving-content");
     var announcer = document.getElementById("staff-announcer");
 
+    var pinPanel = document.getElementById("staff-pin-panel");
+    var pinForm = document.getElementById("staff-pin-form");
+    var pinInput = document.getElementById("staff-pin-input");
+    var pinError = document.getElementById("staff-pin-error");
+    var btnLockStaff = document.getElementById("btn-lock-staff");
+
     var btnCallNext = document.getElementById("btn-call-next");
     var btnCallAgain = document.getElementById("btn-call-again");
     var btnMarkDone = document.getElementById("btn-mark-done");
     var btnNoShow = document.getElementById("btn-no-show");
     var btnClearAll = document.getElementById("btn-clear-all");
+    var btnExportCsv = document.getElementById("btn-export-csv");
 
     var waitingListEl = document.getElementById("waiting-list");
     var waitingEmptyEl = document.getElementById("waiting-empty");
@@ -46,6 +67,11 @@
     var statWaitingEl = document.getElementById("stat-waiting");
     var statSeenEl = document.getElementById("stat-seen");
     var statMissedEl = document.getElementById("stat-missed");
+
+    var summaryLockedNote = document.getElementById("summary-locked-note");
+    var summaryTableWrap = document.getElementById("summary-table-wrap");
+    var summaryTbody = document.getElementById("summary-tbody");
+    var summaryTfoot = document.getElementById("summary-tfoot");
 
     var confirmBackdrop = document.getElementById("confirm-backdrop");
     var confirmDialog = document.getElementById("confirm-dialog");
@@ -60,6 +86,64 @@
 
     var pendingConfirmAction = null;
     var lastFocusedElement = null;
+    var lastServingToken = null;
+    var serverConfigError = false;
+
+    function isLocked() {
+      return queue.isServerMode() && !queue.getStaffPin();
+    }
+
+    function setPinError(message) {
+      if (pinError) {
+        pinError.textContent = message || "";
+      }
+      if (pinInput) {
+        if (message) {
+          pinInput.setAttribute("aria-invalid", "true");
+        } else {
+          pinInput.removeAttribute("aria-invalid");
+        }
+      }
+    }
+
+    function syncLockUI() {
+      var serverMode = queue.isServerMode();
+      var locked = isLocked();
+      if (pinPanel) {
+        pinPanel.hidden = !serverMode || !locked;
+      }
+      if (btnLockStaff) {
+        btnLockStaff.hidden = !serverMode || locked;
+      }
+      if (summaryLockedNote && summaryTableWrap) {
+        summaryLockedNote.hidden = !serverMode || !locked;
+        summaryTableWrap.hidden = serverMode && locked;
+      }
+      if (btnExportCsv && serverMode && locked) {
+        btnExportCsv.disabled = true;
+      }
+    }
+
+    function handleAuthError(err) {
+      if (!err) return;
+      if (err.status === 401) {
+        queue.setStaffPin("");
+        syncLockUI();
+        setPinError(err.message || "Invalid or missing staff PIN.");
+        if (pinInput) {
+          pinInput.focus();
+        }
+        return;
+      }
+      if (err.status === 503) {
+        serverConfigError = true;
+        queue.setStaffPin("");
+        syncLockUI();
+        setPinError(err.message || "STAFF_PIN is not configured on the server.");
+        return;
+      }
+      announce(err.message || "Action failed.");
+    }
 
     function announce(message) {
       if (!announcer) {
@@ -89,40 +173,6 @@
       } catch (err) {
         // Ignore storage errors in restricted contexts.
       }
-    }
-
-    function readRawTokens(stateOverride) {
-      if (stateOverride && Array.isArray(stateOverride.tokens)) {
-        return stateOverride.tokens;
-      }
-      try {
-        var raw = globalScope.localStorage.getItem(queue.STORAGE_KEY);
-        if (!raw) {
-          return [];
-        }
-        var parsed = JSON.parse(raw);
-        return parsed && Array.isArray(parsed.tokens) ? parsed.tokens : [];
-      } catch (err) {
-        return [];
-      }
-    }
-
-    function getStats(dept, stateOverride) {
-      var tokens = readRawTokens(stateOverride);
-      var stats = { waiting: 0, seen: 0, missed: 0, totalAll: tokens.length };
-      tokens.forEach(function (t) {
-        if (t.dept !== dept) {
-          return;
-        }
-        if (t.status === "waiting") {
-          stats.waiting += 1;
-        } else if (t.status === "done") {
-          stats.seen += 1;
-        } else if (t.status === "no-show") {
-          stats.missed += 1;
-        }
-      });
-      return stats;
     }
 
     function createPriorityBadge() {
@@ -214,12 +264,78 @@
       });
     }
 
-    function render(payload) {
-      var dept = deptSelect.value;
-      var service = queue.SERVICES[dept];
-      var serving = queue.servingNow(dept);
-      var waiting = queue.waitingList(dept);
-      var stats = getStats(dept, payload && payload.state);
+    function renderSummaryRow(parentEl, label, rowData, isTotal) {
+      var tr = document.createElement("tr");
+      if (isTotal) {
+        tr.className = "summary-total-row";
+      }
+
+      var cells = [
+        label,
+        String(rowData.issued),
+        String(rowData.seen),
+        String(rowData.missed),
+        String(rowData.waiting),
+        formatAvgWait(rowData.avgWaitMinutes)
+      ];
+
+      cells.forEach(function (text, idx) {
+        var cell = document.createElement(idx === 0 ? "th" : "td");
+        if (idx === 0) {
+          cell.setAttribute("scope", "row");
+        }
+        cell.textContent = text;
+        tr.appendChild(cell);
+      });
+
+      parentEl.appendChild(tr);
+    }
+
+    function renderSummary() {
+      if (!summaryTbody || !summaryTfoot) {
+        return;
+      }
+      if (isLocked()) {
+        summaryTbody.textContent = "";
+        summaryTfoot.textContent = "";
+        return;
+      }
+
+      after(
+        queue.getSummary(),
+        function (summary) {
+          if (!summary || !Array.isArray(summary.services)) {
+            return;
+          }
+          summaryTbody.textContent = "";
+          summaryTfoot.textContent = "";
+
+          summary.services.forEach(function (svc) {
+            renderSummaryRow(summaryTbody, svc.name + " (" + svc.dept + ")", svc, false);
+          });
+          if (summary.totals) {
+            renderSummaryRow(summaryTfoot, "Total", summary.totals, true);
+          }
+
+          if (btnExportCsv) {
+            btnExportCsv.disabled = isLocked() || !summary.totals || summary.totals.issued === 0;
+          }
+        },
+        handleAuthError
+      );
+    }
+
+    function applyQueueData(queueData) {
+      if (!queueData) {
+        return;
+      }
+      var dept = queueData.dept;
+      var service = queueData.service || queue.SERVICES[dept];
+      var serving = queueData.serving || null;
+      var waiting = queueData.waiting || [];
+      var stats = queueData.stats || { waiting: 0, seen: 0, missed: 0 };
+
+      lastServingToken = serving;
 
       if (servingDeptLabel && service) {
         servingDeptLabel.textContent = service.name + " (" + dept + ")";
@@ -232,14 +348,33 @@
       statSeenEl.textContent = String(stats.seen);
       statMissedEl.textContent = String(stats.missed);
 
+      var locked = isLocked() || serverConfigError;
       var hasServing = Boolean(serving);
       var hasWaiting = waiting.length > 0;
 
-      btnCallNext.disabled = hasServing || !hasWaiting;
-      btnCallAgain.disabled = !hasServing;
-      btnMarkDone.disabled = !hasServing;
-      btnNoShow.disabled = !hasServing;
-      btnClearAll.disabled = stats.totalAll === 0;
+      btnCallNext.disabled = locked || hasServing || !hasWaiting;
+      btnCallAgain.disabled = locked || !hasServing;
+      btnMarkDone.disabled = locked || !hasServing;
+      btnNoShow.disabled = locked || !hasServing;
+
+      if (typeof stats.totalAll === "number") {
+        btnClearAll.disabled = locked || stats.totalAll === 0;
+      } else {
+        btnClearAll.disabled = locked;
+      }
+    }
+
+    function render() {
+      syncLockUI();
+      var dept = deptSelect.value;
+      after(
+        queue.getQueue(dept),
+        function (queueData) {
+          applyQueueData(queueData);
+          renderSummary();
+        },
+        function () {}
+      );
     }
 
     function openConfirmDialog(options) {
@@ -288,6 +423,52 @@
       return false;
     }
 
+    if (pinForm && pinInput) {
+      pinInput.addEventListener("input", function () {
+        if (pinInput.value.trim()) {
+          setPinError("");
+        }
+      });
+
+      pinForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        setPinError("");
+        var entered = pinInput.value.trim();
+        if (!entered) {
+          setPinError("Please enter the staff PIN.");
+          pinInput.focus();
+          return;
+        }
+
+        after(
+          queue.verifyPin(entered),
+          function () {
+            serverConfigError = false;
+            pinForm.reset();
+            syncLockUI();
+            render();
+            announce("Staff counter unlocked.");
+          },
+          function (err) {
+            setPinError(err && err.message ? err.message : "Invalid staff PIN.");
+            pinInput.focus();
+          }
+        );
+      });
+    }
+
+    if (btnLockStaff) {
+      btnLockStaff.addEventListener("click", function () {
+        queue.setStaffPin("");
+        syncLockUI();
+        render();
+        announce("Staff counter locked.");
+        if (pinInput) {
+          pinInput.focus();
+        }
+      });
+    }
+
     deptSelect.value = loadSavedDept();
 
     deptSelect.addEventListener("change", function () {
@@ -300,47 +481,66 @@
 
     btnCallNext.addEventListener("click", function () {
       var dept = deptSelect.value;
-      var called = queue.callNext(dept);
-      if (called) {
-        var service = queue.SERVICES[dept];
-        announce(
-          "Now serving " + called.code + " for " + (service ? service.name : dept) + "."
-        );
-      }
+      after(
+        queue.callNext(dept),
+        function (called) {
+          if (called) {
+            var service = queue.SERVICES[dept];
+            announce(
+              "Now serving " + called.code + " for " + (service ? service.name : dept) + "."
+            );
+          }
+        },
+        handleAuthError
+      );
     });
 
     btnCallAgain.addEventListener("click", function () {
       var dept = deptSelect.value;
-      var serving = queue.servingNow(dept);
-      if (!serving) {
-        return;
-      }
-      speakToken(serving, queue.SERVICES[dept]);
+      after(
+        queue.callAgain(dept),
+        function (serving) {
+          if (!serving) {
+            return;
+          }
+          speakToken(serving, queue.SERVICES[dept]);
+        },
+        handleAuthError
+      );
     });
 
     btnMarkDone.addEventListener("click", function () {
       var dept = deptSelect.value;
-      var finished = queue.markDone(dept);
-      if (finished) {
-        announce("Marked " + finished.code + " as done.");
-      }
+      after(
+        queue.markDone(dept),
+        function (finished) {
+          if (finished) {
+            announce("Marked " + finished.code + " as done.");
+          }
+        },
+        handleAuthError
+      );
     });
 
     btnNoShow.addEventListener("click", function () {
       var dept = deptSelect.value;
-      var serving = queue.servingNow(dept);
-      if (!serving) {
+      if (!lastServingToken) {
         return;
       }
       openConfirmDialog({
         title: "Mark patient as no show?",
-        message: "Token " + serving.code + " (" + (serving.name || "Patient") + ") will be marked as missed and removed from the counter.",
+        message: "Token " + lastServingToken.code + " (" + (lastServingToken.name || "Patient") + ") will be marked as missed and removed from the counter.",
         confirmLabel: "Mark No show",
         onConfirm: function () {
-          var missed = queue.markNoShow(dept);
-          if (missed) {
-            announce("Marked " + missed.code + " as no show.");
-          }
+          after(
+            queue.markNoShow(dept),
+            function (missed) {
+              if (missed) {
+                announce("Marked " + missed.code + " as no show.");
+              }
+            },
+            handleAuthError
+          );
         }
       });
     });
@@ -351,16 +551,40 @@
         message: "This will permanently remove all waiting, serving, completed, and missed tokens across every service.",
         confirmLabel: "Clear all tokens",
         onConfirm: function () {
-          try {
-            globalScope.localStorage.removeItem(queue.STORAGE_KEY);
-          } catch (err) {
-            // Ignore storage errors in restricted contexts.
-          }
-          render();
-          announce("All tokens cleared.");
+          after(
+            queue.clearAll(),
+            function () {
+              render();
+              announce("All tokens cleared.");
+            },
+            handleAuthError
+          );
         }
       });
     });
+
+    if (btnExportCsv) {
+      btnExportCsv.addEventListener("click", function () {
+        after(
+          queue.exportCsv(),
+          function (csvContent) {
+            var blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+            var url = URL.createObjectURL(blob);
+            var link = document.createElement("a");
+            link.href = url;
+            link.download = "camp-queue-summary.csv";
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            globalScope.setTimeout(function () {
+              URL.revokeObjectURL(url);
+            }, 1000);
+            announce("Exported camp summary CSV.");
+          },
+          handleAuthError
+        );
+      });
+    }
 
     if (confirmCancelBtn && confirmOkBtn && confirmBackdrop) {
       confirmCancelBtn.addEventListener("click", closeConfirmDialog);
@@ -400,9 +624,15 @@
       });
     }
 
-    queue.subscribe(function (payload) {
-      render(payload);
+    queue.subscribe(function () {
+      render();
     });
+
+    if (typeof queue.onConnectionChange === "function") {
+      queue.onConnectionChange(function () {
+        render();
+      });
+    }
 
     render();
   }
@@ -422,4 +652,3 @@
     };
   }
 })(typeof window !== "undefined" ? window : globalThis);
-

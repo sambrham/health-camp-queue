@@ -21,6 +21,13 @@ npm-debug.log*
 *.tmp
 *.bak
 
+# Node.js & SQLite database files
+node_modules/
+server/node_modules/
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+
 # Test output & temporary browser profiles
 tests/*_out.txt
 tests/*_err.txt
@@ -29,3 +36,21 @@ tests/err.txt
 hcq_chrome_*/
 *.png.tmp
 
+
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+test-run-*.txt
+test-output.txt
+
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+test-run-*.txt
+test-output.txt

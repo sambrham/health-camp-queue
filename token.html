@@ -6,6 +6,7 @@
   <title>Get a Token &middot; Digital Queue Management System for Health Camps</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="style.css" />
+  <script src="api/boot.js"></script>
   <script src="queue.js" defer></script>
   <script src="app.js" defer></script>
   <script src="token.js" defer></script>
@@ -37,7 +38,10 @@
   <main id="main-content" class="container main-content" tabindex="-1">
     <div class="page-top-bar no-print">
       <a href="index.html" class="back-link">&larr; Back to Home</a>
-      <span class="role-badge role-badge--patient">Patients</span>
+      <div class="page-top-meta">
+        <span id="connection-status" class="connection-badge" aria-live="polite"></span>
+        <span class="role-badge role-badge--patient">Patients</span>
+      </div>
     </div>
 
     <div class="token-layout">

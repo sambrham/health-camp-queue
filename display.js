@@ -4,6 +4,13 @@
   var REFRESH_INTERVAL_MS = 30000;
   var PULSE_DURATION_MS = 2200;
 
+  function after(valueOrPromise, onDone) {
+    if (valueOrPromise && typeof valueOrPromise.then === "function") {
+      return valueOrPromise.then(onDone, function () {});
+    }
+    return onDone(valueOrPromise);
+  }
+
   function formatClockTime(date) {
     return date.toLocaleTimeString([], {
       hour: "2-digit",
@@ -153,16 +160,19 @@
       }, PULSE_DURATION_MS);
     }
 
-    function renderBoard() {
+    function applyBoardData(board, payload) {
+      if (!board || !Array.isArray(board.services)) {
+        return;
+      }
       var newlyCalledAnnouncements = [];
 
-      deptCodes.forEach(function (dept) {
-        var service = queue.SERVICES[dept];
+      board.services.forEach(function (svc) {
+        var dept = svc.dept;
         var refs = cardRefs[dept];
-        var serving = queue.servingNow(dept);
-        var waiting = queue.waitingList(dept);
-
-        var nextCode = serving ? serving.code : null;
+        if (!refs) {
+          return;
+        }
+        var nextCode = svc.servingCode || null;
         var prevCode = prevServingCodes[dept];
 
         if (nextCode) {
@@ -173,32 +183,40 @@
           refs.servingValue.classList.add("display-card__serving--free");
         }
 
-        if (hasInitialized && nextCode && nextCode !== prevCode) {
+        var isCallAgain = Boolean(
+          payload &&
+          payload.action === "callAgain" &&
+          payload.dept === dept &&
+          nextCode
+        );
+
+        if (hasInitialized && nextCode && (nextCode !== prevCode || isCallAgain)) {
           triggerCardPulse(dept);
           newlyCalledAnnouncements.push(
-            "Now serving " + nextCode + " at " + service.name + "."
+            "Now serving " + nextCode + " at " + svc.name + "."
           );
         }
         prevServingCodes[dept] = nextCode;
 
         refs.nextList.textContent = "";
-        var nextThree = waiting.slice(0, 3);
+        var nextThree = (svc.nextUpCodes || []).slice(0, 3);
         if (nextThree.length === 0) {
           var emptyLi = document.createElement("li");
           emptyLi.className = "display-next-empty";
           emptyLi.textContent = "None waiting";
           refs.nextList.appendChild(emptyLi);
         } else {
-          nextThree.forEach(function (token) {
+          nextThree.forEach(function (code) {
             var li = document.createElement("li");
             li.className = "display-next-pill";
-            li.textContent = token.code;
+            li.textContent = code;
             refs.nextList.appendChild(li);
           });
         }
 
+        var count = Number(svc.waitingCount) || 0;
         refs.waitingCountEl.textContent =
-          waiting.length === 1 ? "1 waiting" : waiting.length + " waiting";
+          count === 1 ? "1 waiting" : count + " waiting";
       });
 
       updateLastUpdated();
@@ -208,6 +226,12 @@
       }
 
       hasInitialized = true;
+    }
+
+    function renderBoard(payload) {
+      after(queue.getBoard(), function (board) {
+        applyBoardData(board, payload);
+      });
     }
 
     function isFullscreen() {
@@ -260,12 +284,14 @@
     updateClock();
     renderBoard();
 
-    queue.subscribe(function () {
-      renderBoard();
+    queue.subscribe(function (payload) {
+      renderBoard(payload);
     });
 
     globalScope.setInterval(updateClock, 1000);
-    globalScope.setInterval(renderBoard, REFRESH_INTERVAL_MS);
+    globalScope.setInterval(function () {
+      renderBoard();
+    }, REFRESH_INTERVAL_MS);
   }
 
   if (typeof document !== "undefined") {
@@ -276,4 +302,3 @@
     }
   }
 })(typeof window !== "undefined" ? window : globalThis);
-

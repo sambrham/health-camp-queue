@@ -4,50 +4,47 @@
 
 ```mermaid
 flowchart TB
-  subgraph Pages["Presentation Layer (HTML + style.css)"]
+  subgraph Clients["Camp Devices (Browsers on LAN / Localhost)"]
     Home["index.html\n(Landing Portal)"]
-    Token["token.html\n(Patient Check-In & Lookup)"]
-    Staff["staff.html\n(Staff Counter Console)"]
-    Display["display.html\n(Waiting-Area Display Board)"]
+    Token["token.html + token.js\n(Patient Phone / Reception)"]
+    Staff["staff.html + staff.js\n(Staff Laptop Console)"]
+    Display["display.html + display.js\n(Waiting-Area TV Board)"]
+    QueueClient["queue.js (window.HCQueue)\nREST + SSE + 3s Poll + Offline Fallback"]
   end
 
-  subgraph Controllers["Client Logic Layer (Plain JS)"]
-    AppJS["app.js\n(Large Text Toggle, Card Keys, Summary)"]
-    TokenJS["token.js\n(Form Validation, Lookup, Print)"]
-    StaffJS["staff.js\n(Counter Actions, Speech, Dialogs)"]
-    DisplayJS["display.js\n(Board Grid, Pulse, Clock, Fullscreen)"]
+  subgraph Server["Node.js + Express Server (server/server.js, 0.0.0.0:3000)"]
+    Boot["GET /api/boot.js\n(Sync Server Detection)"]
+    RateLimit["Rate Limiter\n(POST /api/tokens)"]
+    PinAuth["STAFF_PIN Auth\n(X-Staff-Pin + timingSafeEqual)"]
+    REST["REST Endpoints\n(/api/tokens, /queue, /board,\n/counters, /staff, /admin)"]
+    SSE["SSE Broadcaster\n(GET /api/events)"]
+    Static["Static Asset Server\n(Blocks /server, /docs, /tests, dotfiles)"]
   end
 
-  subgraph DataLayer["Shared Data Module"]
-    QueueJS["queue.js (window.HCQueue)\nQueue Ordering, Wait Estimates, Pub/Sub"]
+  subgraph DataLayer["SQLite Persistence (server/db.js via node:sqlite)"]
+    Tx["DatabaseSync + WAL Mode\nBEGIN IMMEDIATE Transactions"]
+    DB[("server/data/queue.db\ncounters & tokens tables")]
   end
 
-  subgraph BrowserAPIs["Browser Platform APIs"]
-    LS["localStorage ('hcq.v1')\n+ 'hcq.staff.dept' + 'hqms-large-text'"]
-    StorageEvt["window 'storage' Event\n(Cross-Tab Same-Origin Sync)"]
-    Speech["window.speechSynthesis"]
-    Print["window.print() + @media print"]
-    Fullscreen["Fullscreen API"]
+  subgraph Offline["Offline Demo Fallback"]
+    LS["localStorage ('hcq.v1') + storage Event"]
   end
 
-  Home --> AppJS
-  Token --> AppJS
-  Token --> TokenJS
-  Staff --> AppJS
-  Staff --> StaffJS
-  Display --> AppJS
-  Display --> DisplayJS
+  Home --> Token
+  Home --> Staff
+  Home --> Display
+  Token --> QueueClient
+  Staff --> QueueClient
+  Display --> QueueClient
 
-  TokenJS --> QueueJS
-  StaffJS --> QueueJS
-  DisplayJS --> QueueJS
-  AppJS -.->|"Reads if present"| QueueJS
-
-  QueueJS <-->|"JSON Read/Write"| LS
-  StorageEvt -->|"Key 'hcq.v1' or null"| QueueJS
-  StaffJS --> Speech
-  TokenJS --> Print
-  DisplayJS --> Fullscreen
+  QueueClient -.->|"GET /api/boot.js"| Boot
+  QueueClient -->|"POST /api/tokens"| RateLimit --> REST
+  QueueClient -->|"Staff actions (X-Staff-Pin)"| PinAuth --> REST
+  QueueClient <-->|"EventSource (3s poll fallback)"| SSE
+  REST -->|"Broadcasts action/dept/code"| SSE
+  REST --> Tx <--> DB
+  Static --> Clients
+  QueueClient -.->|"When server unreachable"| LS
 ```
 
 ## 2. Data Flow Diagram
@@ -56,110 +53,126 @@ flowchart TB
 sequenceDiagram
   actor Patient
   actor Staff
-  participant TokenUI as token.html (token.js)
-  participant Queue as queue.js (HCQueue)
-  participant LS as localStorage["hcq.v1"]
-  participant StaffUI as staff.html (staff.js)
-  participant DisplayUI as display.html (display.js)
+  participant TokenUI as token.html (Phone)
+  participant StaffUI as staff.html (Laptop)
+  participant DisplayUI as display.html (TV)
+  participant Server as Express (server.js)
+  participant SQLite as SQLite (db.js)
 
-  Patient->>TokenUI: Submit form (name, dept, type, slot, priority)
-  TokenUI->>Queue: issueToken({...})
-  Queue->>LS: Save updated counters & tokens
-  Queue-->>TokenUI: Return token (e.g., G-003) & notify same-tab listeners
-  LS-->>StaffUI: Browser fires 'storage' event
-  StaffUI->>Queue: waitingList(dept), servingNow(dept)
-  LS-->>DisplayUI: Browser fires 'storage' event
-  DisplayUI->>Queue: waitingList(dept), servingNow(dept)
+  Note over TokenUI,DisplayUI: Each device loads /api/boot.js and opens EventSource(/api/events)
+
+  Patient->>TokenUI: Submit check-in form
+  TokenUI->>Server: POST /api/tokens (rate-limited, validated)
+  Server->>SQLite: BEGIN IMMEDIATE -> increment counters -> INSERT tokens -> COMMIT
+  SQLite-->>Server: Return G-001, position, estimatedWait
+  Server-->>TokenUI: 201 Created + ticket data
+  Server-->>StaffUI: SSE event: queue {action:"issue", dept:"G", code:"G-001"}
+  Server-->>DisplayUI: SSE event: queue {action:"issue", dept:"G", code:"G-001"}
+
+  Staff->>StaffUI: Enter STAFF_PIN (stored in sessionStorage)
+  StaffUI->>Server: POST /api/staff/verify (X-Staff-Pin)
+  Server-->>StaffUI: 200 {ok:true}
 
   Staff->>StaffUI: Click "Call next"
-  StaffUI->>Queue: callNext(dept)
-  Queue->>LS: Update top waiting token to status="serving", calledAt=now
-  LS-->>DisplayUI: 'storage' event -> show G-003, pulse card, aria-live announce
-  LS-->>TokenUI: 'storage' event -> live ticket card updates to "Your turn"
+  StaffUI->>Server: POST /api/counters/G/next (X-Staff-Pin)
+  Server->>SQLite: BEGIN IMMEDIATE -> select top waiting -> status='serving', called_at=now
+  Server-->>StaffUI: 200 {token}
+  Server-->>DisplayUI: SSE -> GET /api/board (no names/phones) -> display G-001 + pulse
+  Server-->>TokenUI: SSE -> GET /api/tokens/G-001 -> ticket updates to "Your turn"
 
   Staff->>StaffUI: Click "Mark done" (or confirm "No show")
-  StaffUI->>Queue: markDone(dept) / markNoShow(dept)
-  Queue->>LS: Update serving token to "done" / "no-show", completedAt=now
-  LS-->>DisplayUI: 'storage' event -> card returns to "Counter is free"
-  LS-->>TokenUI: 'storage' event -> ticket card updates to "Done" / "Missed"
+  StaffUI->>Server: POST /api/counters/G/done (or /skip)
+  Server->>SQLite: UPDATE status='done'/'no-show', completed_at=now
+  Server-->>DisplayUI: SSE -> card returns to "Counter is free"
+  Server-->>TokenUI: SSE -> ticket updates to "Done" / "Missed"
 ```
 
-## 3. Token Data Model (`queue.js`)
+## 3. SQLite Database Schema (`server/db.js`)
 
-All queue state is serialized as JSON in `localStorage` under the key `"hcq.v1"`:
+Stored in `server/data/queue.db` (configurable via `DB_PATH`) using Node's built-in `node:sqlite` (`DatabaseSync`) with `PRAGMA journal_mode = WAL` and `PRAGMA busy_timeout = 5000`:
 
-```json
-{
-  "version": 1,
-  "counters": { "G": 0, "E": 0, "D": 0, "P": 0 },
-  "tokens": []
-}
+```sql
+CREATE TABLE IF NOT EXISTS counters (
+  dept TEXT PRIMARY KEY,
+  next_seq INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS tokens (
+  code TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  dept TEXT NOT NULL CHECK(dept IN ('G', 'E', 'D', 'P')),
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL CHECK(type IN ('walk-in', 'appointment')),
+  slot TEXT,
+  ready_at INTEGER NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK(status IN ('waiting', 'serving', 'done', 'no-show')),
+  created_at INTEGER NOT NULL,
+  called_at INTEGER,
+  completed_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_tokens_dept_status_order
+  ON tokens(dept, status, priority DESC, ready_at ASC, created_at ASC, seq ASC);
 ```
 
-Each object in `tokens` contains these exact fields defined in [queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L197-L211):
-
-| Field | Type | Description |
+### Token Field Reference
+| Column / JSON Field | Type | Description |
 | :--- | :--- | :--- |
-| `code` | `string` | Formatted token identifier (`<DEPT>-<3-digit seq>`, e.g. `"G-004"`). |
-| `seq` | `number` | Monotonic per-department sequence number starting at `1`. |
-| `dept` | `string` | Service code: `"G"`, `"E"`, `"D"`, or `"P"`. |
-| `name` | `string` | Trimmed patient name (stored for check-in/staff counter; never rendered on `display.html`). |
-| `phone` | `string` | Trimmed optional patient phone number (never rendered on `display.html`). |
-| `type` | `string` | Visit type: `"walk-in"` or `"appointment"`. |
-| `slot` | `string \| number \| Date \| null` | Raw appointment slot value when `type === "appointment"`, otherwise `null`. |
-| `readyAt` | `number` | Epoch milliseconds used for ordering (`Date.now()` for walk-ins; parsed `slot` timestamp for appointments). |
-| `priority` | `boolean` | `true` for senior citizen, pregnant, or urgent-care patients; otherwise `false`. |
-| `status` | `string` | Lifecycle state: `"waiting"`, `"serving"`, `"done"`, or `"no-show"`. |
-| `createdAt` | `number` | Epoch milliseconds when the token was issued. |
-| `calledAt` | `number \| null` | Epoch milliseconds when `callNext` moved the token to `"serving"`, initially `null`. |
-| `completedAt` | `number \| null` | Epoch milliseconds when `markDone` or `markNoShow` completed the token, initially `null`. |
+| `code` | `TEXT` / `string` | Formatted token ID (`<DEPT>-<3-digit seq>`, e.g. `"G-004"`). |
+| `seq` | `INTEGER` / `number` | Monotonic per-department sequence number starting at `1`. |
+| `dept` | `TEXT` / `string` | Service code: `"G"`, `"E"`, `"D"`, or `"P"`. |
+| `name` | `TEXT` / `string` | Trimmed patient name (`2–80` chars on server). Never shown on `display.html` or `/api/board`. |
+| `phone` | `TEXT` / `string` | Optional phone (`7–15` digits if provided). Never shown on `/api/board` or in CSV export. |
+| `type` | `TEXT` / `string` | `"walk-in"` or `"appointment"`. |
+| `slot` | `TEXT` / `string \| null` | Appointment slot string when `type === "appointment"`, else `null`. |
+| `ready_at` (`readyAt`) | `INTEGER` / `number` | Epoch ms used for queue ordering (`createdAt` for walk-ins; parsed `slot` timestamp for appointments). |
+| `priority` | `INTEGER` / `boolean` | `1` (`true`) for senior citizen, pregnant, or urgent-care patients; else `0` (`false`). |
+| `status` | `TEXT` / `string` | `"waiting"`, `"serving"`, `"done"`, or `"no-show"`. |
+| `created_at` (`createdAt`) | `INTEGER` / `number` | Epoch ms when token was issued. |
+| `called_at` (`calledAt`) | `INTEGER` / `number \| null` | Epoch ms when moved to `"serving"`, initially `null`. |
+| `completed_at` (`completedAt`) | `INTEGER` / `number \| null` | Epoch ms when moved to `"done"` or `"no-show"`, initially `null`. |
 
 ## 4. Token Numbering, Queue Ordering, and Wait-Time Formula
 
 ### Services & Average Durations
-Defined in `HCQueue.SERVICES` ([queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L6-L11)):
 - `G` — General medicine (`8` min)
 - `E` — Eye check (`6` min)
 - `D` — Dental (`10` min)
 - `P` — Child health (`7` min)
 
-### Token Numbering
-- Each call to `issueToken` increments `state.counters[dept]` by `1` (`nextSeq`) and formats `code` as `dept + "-" + String(nextSeq).padStart(3, "0")` (for example, `G-001`, `G-004`, and `G-1000` if `seq >= 1000`).
+### Token Numbering & Atomicity
+- Inside a SQLite `BEGIN IMMEDIATE` transaction, `issueToken` reads and increments `counters.next_seq` for `dept`, formats `code = dept + "-" + String(nextSeq).padStart(3, "0")`, and inserts the row into `tokens`. Two concurrent requests cannot receive the same token number.
+- `callNext(dept)` also runs inside `BEGIN IMMEDIATE`, checking that no token is currently `"serving"` for `dept` before promoting the single top waiting candidate (`LIMIT 1`).
 
-### Queue Ordering (`compareTokens`)
-`waitingList(dept)` and `callNext(dept)` sort waiting tokens with `compareTokens(a, b)` ([queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L147-L160)) in strict precedence:
-1. **Priority first**: `priority === true` precedes `priority === false`.
-2. **Ready time ascending**: Earlier `readyAt` precedes later `readyAt` (`Date.now()` for `"walk-in"`; today's parsed local time, ISO timestamp, or epoch ms for `"appointment"`).
-3. **Creation time ascending**: Earlier `createdAt` breaks ties.
-4. **Sequence number ascending**: Lower `seq` breaks remaining ties deterministically.
+### Queue Ordering & Wait Formula
+- **Order**: `ORDER BY priority DESC, ready_at ASC, created_at ASC, seq ASC`.
+- **Estimated Wait** (`estimateWait`): `0` if `status !== "waiting"`, otherwise `(positionIndex + activeOffset) * SERVICES[dept].avgMinutes`, where `positionIndex` is the 0-based index (`position - 1` in `/api/tokens/:code`) and `activeOffset` is `1` if someone is currently `"serving"` in `dept` (else `0`).
+- **Camp Summary Average Wait**: For each service and total, computes the mean of `Math.max(0, called_at - ready_at) / 60000` across tokens with `called_at IS NOT NULL`, rounded to 1 decimal place (or `null` when none have been called).
 
-### Wait-Time Formula (`estimateWait`)
-Implemented in `estimateWait(tokenInput)` ([queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L320-L344)):
-- If the token does not exist or `token.status !== "waiting"`, returns `0`.
-- Otherwise, let `position` be the 0-based index of the token in `waitingList(dept)`, and `activeOffset` be `1` if `servingNow(dept)` is non-null (or `0` if the counter is free):
+## 5. Server REST & SSE API (`server/server.js`)
 
-$$\text{estimatedWaitMinutes} = (\text{position} + \text{activeOffset}) \times \text{SERVICES}[\text{dept}].\text{avgMinutes}$$
+| Method & Path | Auth | Purpose |
+| :--- | :--- | :--- |
+| `GET /api/boot.js` | Public | Returns `window.__HCQ_SERVER__ = true;` (`no-store`) for synchronous client mode detection. |
+| `GET /api/events` | Public | Server-Sent Events stream emitting `connected` and privacy-safe `queue` events (`{ action, dept, code, ts }`), plus 25s heartbeats. |
+| `POST /api/tokens` | Public (Rate-limited) | Validates input and issues a new token inside a SQLite transaction (`201` `{ token, position, estimatedWait }`). |
+| `GET /api/tokens/:code` | Public | Normalizes token code (accepting `G-004`, `g4`, `G 4`) and returns `{ token, position, waitingCount, estimatedWait }` (`404` if missing). |
+| `GET /api/queue/:dept` | Public | Returns `{ dept, service, serving, waiting, stats }` for a department (`G`, `E`, `D`, `P`). |
+| `GET /api/board` | Public | Privacy-safe display payload containing only `dept`, `name`, `avgMinutes`, `servingCode`, `nextUpCodes` (up to 3), and `waitingCount`. |
+| `POST /api/staff/verify` | `X-Staff-Pin` | Verifies the session PIN against `STAFF_PIN` (`401` if invalid, `503` if `STAFF_PIN` unset). |
+| `POST /api/counters/:dept/next` | `X-Staff-Pin` | Atomically calls the next waiting patient for `dept` (`200` `{ token, alreadyServing }`). |
+| `POST /api/counters/:dept/again` | `X-Staff-Pin` | Broadcasts a `callAgain` SSE event for the currently serving token (`404` if idle). |
+| `POST /api/counters/:dept/done` | `X-Staff-Pin` | Marks the currently serving token as `"done"`. |
+| `POST /api/counters/:dept/skip` | `X-Staff-Pin` | Marks the currently serving token as `"no-show"`. |
+| `POST /api/admin/clear` | `X-Staff-Pin` | Deletes all rows in `tokens` and resets all `counters.next_seq` to `0`. |
+| `GET /api/staff/summary` | `X-Staff-Pin` | Returns per-service and total counts (`issued`, `seen`, `missed`, `waiting`, `serving`, `avgWaitMinutes`). |
+| `GET /api/staff/export.csv` | `X-Staff-Pin` | Downloads `camp-queue-summary.csv` (`token,service,visit_type,priority,issued_time,called_time,status`) with no phone numbers. |
 
-## 5. Public API of `HCQueue`
+## 6. Client `HCQueue` API & Sync (`queue.js`)
 
-Exported on `window.HCQueue` (and `module.exports` in CommonJS environments) in [queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L364-L376):
-
-- `STORAGE_KEY` — Constant `localStorage` key string (`"hcq.v1"`).
-- `SERVICES` — Frozen map of service codes (`G`, `E`, `D`, `P`) to `{ code, name, avgMinutes }`.
-- `issueToken({ name, phone, dept, type, slot, priority })` — Validates inputs, creates a new `"waiting"` token with formatted code and `readyAt`, persists state, and returns a cloned token.
-- `getToken(code)` — Performs a trimmed, case-insensitive lookup by exact token code and returns a cloned token or `null`.
-- `waitingList(dept)` — Returns `"waiting"` tokens (filtered by `dept` if provided) sorted by priority, `readyAt`, `createdAt`, and `seq`.
-- `servingNow(dept)` — Returns the currently `"serving"` token (or `null`) for `dept`, or an array of all `"serving"` tokens when `dept` is omitted.
-- `callNext(dept)` — Promotes the first token from `waitingList(dept)` to `"serving"` if no token is currently serving in `dept`, otherwise returns `null`.
-- `markDone(dept)` — Transitions the currently `"serving"` token in `dept` to `"done"` with `completedAt` timestamp, or returns `null`.
-- `markNoShow(dept)` — Transitions the currently `"serving"` token in `dept` to `"no-show"` with `completedAt` timestamp, or returns `null`.
-- `estimateWait(token)` — Computes estimated wait time in minutes for a waiting token object or code string (`0` if not waiting).
-- `subscribe(listener)` — Registers a callback for state changes (both same-tab mutations and cross-tab `storage` events) and returns an `unsubscribe` function.
-
-## 6. Cross-Tab Synchronization (`storage` Event)
-
-1. When any tab mutates queue data via `issueToken`, `callNext`, `markDone`, or `markNoShow` (or clears `localStorage["hcq.v1"]` from `staff.html`), `localStorage` updates for that origin.
-2. In the **same tab**, `queue.js` immediately invokes `notifyListeners(action, token, state)`, which calls every callback registered via `HCQueue.subscribe(...)` and dispatches a `CustomEvent("hcq:change")` on `window`.
-3. In **all other open tabs** on the same browser origin, the browser fires a native `window` `"storage"` event. `queue.js` listens for `"storage"` events ([queue.js](file:///c:/Users/SAMBRHAM/Desktop/community%20project/queue.js#L356-L362)), filters for `event.key === "hcq.v1"` or `event.key === null` (fired on `localStorage.clear()` / key removal in some contexts), re-reads `localStorage["hcq.v1"]`, and calls `notifyListeners("storage", null, readState())`.
-4. Subscribed controllers (`token.js`, `staff.js`, `display.js`, and `app.js`'s live summary) re-render their UI in place without page reloads.
-
+`window.HCQueue` preserves the same public methods across both server mode and offline `localStorage` fallback mode:
+- **Mode detection**: Reads `window.__HCQ_SERVER__` (set by `/api/boot.js` when served by Node). When false or on network failure, switches to `"Offline demo mode"` using `localStorage["hcq.v1"]` and `storage` events.
+- **Real-time sync**: When online, opens `EventSource("api/events")` (`"Live synced"`). On `onerror` or missing `EventSource`, falls back to 3-second polling (`"Live (3s poll)"`), triggering `subscribe` listeners automatically.
+- **Public exports**: `STORAGE_KEY`, `SERVICES`, `issueToken`, `getToken`, `getTokenDetails`, `waitingList`, `servingNow`, `callNext`, `callAgain`, `markDone`, `markNoShow`, `clearAll`, `estimateWait`, `getBoard`, `getQueue`, `getSummary`, `exportCsv`, `verifyPin`, `getStaffPin`, `setStaffPin`, `isServerMode`, `getConnectionStatus`, `onConnectionChange`, `subscribe`.

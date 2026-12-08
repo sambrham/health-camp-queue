@@ -8,6 +8,13 @@
     "no-show": { label: "Missed", className: "status-badge--missed" }
   };
 
+  function after(valueOrPromise, onDone, onError) {
+    if (valueOrPromise && typeof valueOrPromise.then === "function") {
+      return valueOrPromise.then(onDone, onError);
+    }
+    return onDone(valueOrPromise);
+  }
+
   function normalizeTokenCode(raw) {
     if (typeof raw !== "string") {
       return null;
@@ -116,10 +123,7 @@
       return token.priority ? base + " · Priority" : base;
     }
 
-    function renderTicket(token) {
-      if (!token) {
-        return;
-      }
+    function applyTicketDOM(token, position, waitingCount, waitMinutes) {
       activeTokenCode = token.code;
 
       var serviceInfo = queue.SERVICES[token.dept];
@@ -136,15 +140,10 @@
       ticketStatus.className = "status-badge " + statusMeta.className;
 
       if (token.status === "waiting") {
-        var waiting = queue.waitingList(token.dept);
-        var posIndex = waiting.findIndex(function (item) {
-          return item.code === token.code;
-        });
-        ticketPosition.textContent = posIndex >= 0
-          ? "#" + (posIndex + 1) + " of " + waiting.length + " waiting"
+        ticketPosition.textContent = position
+          ? "#" + position + " of " + waitingCount + " waiting"
           : "Waiting";
 
-        var waitMinutes = queue.estimateWait(token);
         ticketWait.textContent = waitMinutes === 0
           ? "0 min (next up)"
           : waitMinutes + " min";
@@ -160,6 +159,28 @@
       }
 
       ticketSection.hidden = false;
+    }
+
+    function renderTicket(token) {
+      if (!token) {
+        return;
+      }
+      if (token.status !== "waiting") {
+        applyTicketDOM(token, null, 0, 0);
+        return;
+      }
+      after(queue.getTokenDetails(token.code), function (details) {
+        if (!details || !details.token) {
+          applyTicketDOM(token, null, 0, 0);
+          return;
+        }
+        applyTicketDOM(
+          details.token,
+          details.position,
+          details.waitingCount,
+          details.estimatedWait
+        );
+      });
     }
 
     if (walkinRadio) {
@@ -199,6 +220,16 @@
       }
     });
 
+    function mapErrorField(field, visitType) {
+      if (field === "name") return { input: nameInput, error: nameError };
+      if (field === "phone") return { input: phoneInput, error: phoneError };
+      if (field === "slot") return { input: slotInput, error: slotError };
+      if (visitType === "appointment" && !slotInput.value.trim()) {
+        return { input: slotInput, error: slotError };
+      }
+      return { input: deptSelect, error: deptError };
+    }
+
     tokenForm.addEventListener("submit", function (event) {
       event.preventDefault();
       clearFormErrors();
@@ -212,8 +243,12 @@
 
       var firstInvalid = null;
 
-      if (!name) {
-        setFieldError(nameInput, nameError, "Please enter the patient's name.");
+      if (name.length < 2 || name.length > 80) {
+        setFieldError(
+          nameInput,
+          nameError,
+          name ? "Patient name must be between 2 and 80 characters." : "Please enter the patient's name."
+        );
         firstInvalid = firstInvalid || nameInput;
       }
 
@@ -242,24 +277,40 @@
       }
 
       try {
-        var issued = queue.issueToken({
-          name: name,
-          phone: phone,
-          dept: dept,
-          type: visitType,
-          slot: visitType === "appointment" ? slot : null,
-          priority: priority
-        });
-        renderTicket(issued);
-        tokenForm.reset();
-        syncVisitTypeUI();
-        if (ticketHeading) {
-          ticketHeading.focus();
-        }
+        after(
+          queue.issueToken({
+            name: name,
+            phone: phone,
+            dept: dept,
+            type: visitType,
+            slot: visitType === "appointment" ? slot : null,
+            priority: priority
+          }),
+          function (issued) {
+            renderTicket(issued);
+            tokenForm.reset();
+            syncVisitTypeUI();
+            if (ticketHeading) {
+              ticketHeading.focus();
+            }
+          },
+          function (err) {
+            var target = mapErrorField(err && err.field, visitType);
+            setFieldError(
+              target.input,
+              target.error,
+              err && err.message ? err.message : "Could not issue token. Please check your entries."
+            );
+            if (target.input) {
+              target.input.focus();
+            }
+          }
+        );
       } catch (err) {
+        var target = mapErrorField(err && err.field, visitType);
         setFieldError(
-          visitType === "appointment" ? slotInput : deptSelect,
-          visitType === "appointment" ? slotError : deptError,
+          target.input,
+          target.error,
           err && err.message ? err.message : "Could not issue token. Please check your entries."
         );
       }
@@ -287,22 +338,39 @@
         return;
       }
 
-      var found = queue.getToken(normalized);
-      if (!found) {
-        setFieldError(
-          lookupInput,
-          lookupError,
-          "No token found for " + normalized + ". Please verify your token number."
-        );
-        lookupInput.focus();
-        return;
-      }
+      after(
+        queue.getTokenDetails(normalized),
+        function (details) {
+          if (!details || !details.token) {
+            setFieldError(
+              lookupInput,
+              lookupError,
+              "No token found for " + normalized + ". Please verify your token number."
+            );
+            lookupInput.focus();
+            return;
+          }
 
-      lookupInput.value = normalized;
-      renderTicket(found);
-      if (ticketHeading) {
-        ticketHeading.focus();
-      }
+          lookupInput.value = normalized;
+          applyTicketDOM(
+            details.token,
+            details.position,
+            details.waitingCount,
+            details.estimatedWait
+          );
+          if (ticketHeading) {
+            ticketHeading.focus();
+          }
+        },
+        function (err) {
+          setFieldError(
+            lookupInput,
+            lookupError,
+            err && err.message ? err.message : "Could not check token right now."
+          );
+          lookupInput.focus();
+        }
+      );
     });
 
     if (printBtn) {
@@ -317,10 +385,16 @@
       if (!activeTokenCode) {
         return;
       }
-      var latest = queue.getToken(activeTokenCode);
-      if (latest) {
-        renderTicket(latest);
-      }
+      after(queue.getTokenDetails(activeTokenCode), function (details) {
+        if (details && details.token) {
+          applyTicketDOM(
+            details.token,
+            details.position,
+            details.waitingCount,
+            details.estimatedWait
+          );
+        }
+      });
     });
 
     syncVisitTypeUI();
@@ -338,4 +412,3 @@
     module.exports = { normalizeTokenCode: normalizeTokenCode, isValidPhone: isValidPhone };
   }
 })(typeof window !== "undefined" ? window : globalThis);
-
